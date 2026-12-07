@@ -1,6 +1,6 @@
 # Smart-X IoT Mesh Gateway
 
-[![build-and-test](https://github.com/LEA-GO/smartx-iot-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/LEA-GO/smartx-iot-gateway/actions/workflows/ci.yml)
+[![build-and-test](https://github.com/LEA-GO/SmartX/actions/workflows/ci.yml/badge.svg)](https://github.com/LEA-GO/SmartX/actions/workflows/ci.yml)
 
 Smart-X is a .NET 10 IoT gateway for a mesh network of sensor and valve nodes. An ASP.NET Core Minimal API takes in telemetry and compares each reading with that node's own baseline. It tracks faults and carries out operator commands. A Blazor WebAssembly console shows the whole fleet live over SignalR, including a site plan of the mesh with the route each node's readings take back to the gateway.
 
