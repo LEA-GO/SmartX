@@ -1,0 +1,69 @@
+@* Packets per zone over a rolling window. The grid is sent as rows, as JSON has no 2D arrays. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Zone activity</h3>
+        <span class="card__hint">Packets per zone, oldest on the left</span>
+    </div>
+
+    <div class="card__body">
+        @if (Zones.Count == 0 || Grid.Length == 0)
+        {
+            <div class="empty">
+                <strong>No activity yet</strong>
+                <span>Zones appear once their nodes start reporting.</span>
+            </div>
+        }
+        else
+        {
+            <div class="heatmap">
+                @for (int row = 0; row < Grid.Length && row < Zones.Count; row++)
+                {
+                    int index = row;
+
+                    <div class="heatmap__row">
+                        <span class="heatmap__label" title="@Zones[index]">@Zones[index]</span>
+                        <div class="heatmap__cells"
+                             role="img"
+                             aria-label="@($"{Zones[index]}: {Grid[index].Sum()} packets")">
+                            @foreach (int count in Grid[index])
+                            {
+                                <span class="heatmap__cell"
+                                      style="--intensity: @Format.Svg(Intensity(count));"
+                                      title="@($"{count} packets")"></span>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> Zones { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public int[][] Grid { get; set; } = [];
+
+    private int _peak = 1;
+
+    protected override void OnParametersSet()
+    {
+        _peak = 1;
+
+        foreach (int[] row in Grid)
+        {
+            foreach (int value in row)
+            {
+                _peak = Math.Max(_peak, value);
+            }
+        }
+    }
+
+    // Square root rather than linear, so one busy bucket does not wash out every other
+    // cell in the grid.
+    private double Intensity(int count) =>
+        count <= 0 ? 0d : Math.Clamp(Math.Sqrt((double)count / _peak), 0.08d, 1d);
+}

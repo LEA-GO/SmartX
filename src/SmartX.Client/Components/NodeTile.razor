@@ -1,0 +1,83 @@
+@*
+    One node in the mosaic. It is a button, so it works with a keyboard and a screen reader,
+    and its state is shown in words and by the deviation bar as well as by colour.
+*@
+
+<button type="button"
+        class="node node--@Format.StateClass(Node.Health) @(IsSelected ? "node--selected" : null)"
+        aria-pressed="@(IsSelected ? "true" : "false")"
+        @onclick="() => OnSelect.InvokeAsync(Node.MacAddress)">
+
+    <span class="node__head">
+        <span class="node__name">@Node.NodeLabel</span>
+        <span class="node__zone">@Node.Zone</span>
+    </span>
+
+    <span class="node__reading">
+        <span class="node__value">@Format.Reading(Node.LastValue, Node.Category)</span>
+        @if (Node.Category != SensorCategory.Actuator)
+        {
+            <span class="node__unit">@Node.Unit</span>
+        }
+    </span>
+
+    <Sparkline Values="Node.Window"
+               Colour="@Format.StateColour(Node.Health)"
+               AriaLabel="@($"{Node.NodeLabel}, last {Node.Window.Count} readings")" />
+
+    <span class="deviation"
+          role="img"
+          aria-label="@($"{Node.ZScore:N1} sigma from its normal range")">
+        <span class="deviation__centre" aria-hidden="true"></span>
+        <span class="deviation__fill"
+              style="left: @Format.Svg(FillLeft)%; width: @Format.Svg(FillWidth)%;"
+              aria-hidden="true"></span>
+    </span>
+
+    <span class="node__foot">
+        <span class="status status--@Format.StateClass(Node.Health)">
+            <span class="status__dot" aria-hidden="true"></span>
+            @Format.StateLabel(Node.Health)
+        </span>
+        <span>@Detail</span>
+    </span>
+</button>
+
+@code {
+    [Parameter, EditorRequired]
+    public NodeView Node { get; set; } = default!;
+
+    // The gateway's clock, so ages are measured against the server.
+    [Parameter]
+    public DateTimeOffset ServerTime { get; set; }
+
+    [Parameter]
+    public bool IsSelected { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnSelect { get; set; }
+
+    // Deviation is clamped so one extreme reading cannot fill the whole bar.
+    private const double MaxSigma = 4d;
+
+    private double Clamped => Math.Clamp(Node.ZScore, -MaxSigma, MaxSigma);
+
+    private double FillWidth => Math.Abs(Clamped) / MaxSigma * 50d;
+
+    private double FillLeft => Clamped >= 0 ? 50d : 50d - FillWidth;
+
+    private string Detail => Node.Health switch
+    {
+        NodeHealth.Disconnected => Format.Ago(Node.LastSeenUtc, ServerTime),
+        NodeHealth.WarmingUp => $"{Node.SampleCount}/{WelfordAccumulator.WarmUpSamples} samples",
+        _ when Node.Category == SensorCategory.Actuator => Format.Ago(Node.LastSeenUtc, ServerTime),
+
+        // The state only clears after several settled readings, so a node can still be
+        // flagged while its latest reading is back to normal. Saying so is clearer than
+        // showing a small sigma next to a critical label.
+        NodeHealth.Anomalous or NodeHealth.Elevated
+            when Math.Abs(Node.ZScore) <= NodeHealthMonitor.ExitThreshold => "recovering",
+
+        _ => $"{Node.ZScore:N1} sigma",
+    };
+}

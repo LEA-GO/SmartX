@@ -1,0 +1,9 @@
+# Smart-X device list
+# MAC, label, category, facility, zone, sub-zone (optional), reporting interval ms (optional)
+
+A4:CF:12:9B:04:31, SOIL-31, Environmental, Bloubergstrand Farm, Greenhouse 3, Bay A, 1000
+A4:CF:12:9B:04:32, SOIL-32, Environmental, Bloubergstrand Farm, Greenhouse 3, Bay B
+A4:CF:12:9B:04:33, MTR-33, Power Consumption, Bloubergstrand Farm, Substation B, Rack 1, 500
+A4:CF:12:9B:04:34, MTR-34, PowerConsumption, Bloubergstrand Farm, Substation B
+A4:CF:12:9B:04:35, VALVE-35, Actuator, Bloubergstrand Farm, Greenhouse 3, Bay A
+A4:CF:12:9B:04:36, VALVE-36, Actuator, Bloubergstrand Farm, Greenhouse 3, Bay B

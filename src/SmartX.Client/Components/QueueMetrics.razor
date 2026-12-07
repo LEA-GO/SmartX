@@ -1,0 +1,110 @@
+@* What the intake is doing. Urgent packets should wait a fraction of what routine ones do. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Ingestion queue</h3>
+        <span class="card__hint">FIFO for routine packets, priority queue for faults</span>
+    </div>
+
+    <div class="card__body">
+        @if (Metrics is null)
+        {
+            <div class="empty">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Waiting for the first packet</span>
+            </div>
+        }
+        else
+        {
+            @* The depths alone do not show which queue is drained first, so the lanes are
+               numbered in the order the intake serves them. *@
+            <ol class="lanes" aria-label="Order the intake serves its queues">
+                <li class="lane lane--urgent">
+                    <span class="lane__rank" aria-hidden="true">1</span>
+                    <div class="lane__body">
+                        <div class="lane__head">
+                            <span class="lane__name">Urgent</span>
+                            <span class="lane__note">taken first, never dropped</span>
+                        </div>
+                        <div class="lane__track">
+                            <div class="lane__fill" style="width: @Fill(Metrics.UrgentDepth)%"></div>
+                        </div>
+                    </div>
+                    <span class="lane__depth">@Metrics.UrgentDepth</span>
+                </li>
+
+                <li class="lane">
+                    <span class="lane__rank" aria-hidden="true">2</span>
+                    <div class="lane__body">
+                        <div class="lane__head">
+                            <span class="lane__name">Routine</span>
+                            <span class="lane__note">
+                                @(Metrics.UrgentDepth > 0
+                                    ? "waiting for the urgent lane to clear"
+                                    : "taken while the urgent lane is empty")
+                            </span>
+                        </div>
+                        <div class="lane__track">
+                            <div class="lane__fill" style="width: @Fill(Metrics.StandardDepth)%"></div>
+                        </div>
+                    </div>
+                    <span class="lane__depth">@Metrics.StandardDepth</span>
+                </li>
+            </ol>
+
+            <div class="summary summary--inset">
+                <div class="figure">
+                    <span class="figure__label">Processed</span>
+                    <span class="figure__value">@Format.Count(Metrics.TotalProcessed)</span>
+                </div>
+                <div class="figure @(Metrics.BypassCount > 0 ? "figure--warn" : "")">
+                    <span class="figure__label">
+                        Overtook the queue
+                        <span class="visually-hidden">urgent packets processed ahead of waiting routine ones</span>
+                    </span>
+                    <span class="figure__value">@Format.Count(Metrics.BypassCount)</span>
+                </div>
+                <div class="figure">
+                    <span class="figure__label">Routine wait</span>
+                    <span class="figure__value">
+                        @Metrics.AverageWaitMs.ToString("N1")<span class="figure__unit">ms</span>
+                    </span>
+                </div>
+                <div class="figure figure--ok">
+                    <span class="figure__label">Urgent wait</span>
+                    <span class="figure__value">
+                        @Metrics.AverageUrgentWaitMs.ToString("N1")<span class="figure__unit">ms</span>
+                    </span>
+                </div>
+            </div>
+
+            <p class="muted">
+                Peak backlog @Metrics.PeakStandardDepth of @Metrics.Capacity.
+                @if (Metrics.DroppedCount > 0)
+                {
+                    <text>
+                        @Format.Plural(Metrics.DroppedCount, "routine packet")
+                        @(Metrics.DroppedCount == 1 ? "was" : "were") shed when the queue filled;
+                        urgent packets are never dropped.
+                    </text>
+                }
+                else
+                {
+                    <text>Nothing has been shed.</text>
+                }
+            </p>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public StreamIntakeMetrics? Metrics { get; set; }
+
+    // A lane rarely holds more than a fraction of the capacity, so the bar is scaled to a
+    // tenth of it; anything deeper just fills.
+    private double Fill(int depth) =>
+        Metrics is null or { Capacity: <= 0 }
+            ? 0d
+            : Math.Min(100d, depth * 1000d / Metrics.Capacity);
+}

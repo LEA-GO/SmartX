@@ -1,0 +1,45 @@
+@* Renders one element, then itself for each child; a leaf has no children, so it stops there. *@
+
+<div class="tree__node @(IsRoot ? "tree__node--root" : null)">
+    <div class="tree__row">
+        <span class="tree__tier">@(Node.Tier == DeploymentTier.SubZone ? "Sub-zone" : Node.Tier.ToString())</span>
+        <span>@Node.Name</span>
+
+        @if (Node.Device is { } device)
+        {
+            <span class="mono subtle">@device</span>
+        }
+
+        @if (Node.Category is { } category)
+        {
+            <span class="status status--info">@category.DisplayName()</span>
+        }
+    </div>
+
+    @if (Depth < MaxRenderDepth)
+    {
+        @foreach (DeploymentNode child in Node.Children)
+        {
+            <TreeNode Node="child" Depth="Depth + 1" />
+        }
+    }
+    else if (Node.Children.Count > 0)
+    {
+        <div class="tree__row subtle">@Node.Children.Count more below the display limit</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public DeploymentNode Node { get; set; } = default!;
+
+    [Parameter]
+    public int Depth { get; set; }
+
+    [Parameter]
+    public bool IsRoot { get; set; }
+
+    // Lower than the validator's limit because this one is about readability, not safety. It
+    // also stops a malformed tree from recursing the renderer indefinitely.
+    private const int MaxRenderDepth = 8;
+}

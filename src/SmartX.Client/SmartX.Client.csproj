@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!--
+      Fingerprinting of blazor.webassembly.js is turned off deliberately, and the reason
+      is a real defect it caused rather than a preference.
+
+      With it on, the SDK renames the script to blazor.webassembly.<hash>.js and rewrites
+      the "#[.{fingerprint}]" placeholder in index.html to match. That rewrite is a
+      publish-time step belonging to *this* project, and it does not run when the API
+      project is published instead - which is exactly how this solution ships, as a
+      hosted layout. The published index.html therefore still contained the raw
+      placeholder; a browser reads the '#' as a fragment separator, so it requested
+      "_framework/blazor.webassembly" with no extension, received a 404, and the
+      application never booted at all.
+
+      The failure appeared only in a published or containerised build: `dotnet run` was
+      unaffected, because the build-time rewrite does run. It was found by publishing and
+      running the output the way the container does, not by reading the code.
+
+      Fingerprinting exists to bust browser caches across deployments, which buys nothing
+      for a gateway run locally or from a single image. Turning it off lets index.html
+      reference the script by its real, stable name, so no HTML rewriting is needed and
+      run, publish and container all behave identically.
+    -->
+    <OverrideHtmlAssetPlaceholders>false</OverrideHtmlAssetPlaceholders>
+    <BlazorFingerprintBlazorJs>false</BlazorFingerprintBlazorJs>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.Authorization" Version="$(AspNetCoreVersion)" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="$(AspNetCoreVersion)" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="$(AspNetCoreVersion)" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="$(AspNetCoreVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartX.Core\SmartX.Core.csproj" />
+  </ItemGroup>
+
+</Project>

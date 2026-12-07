@@ -1,0 +1,57 @@
+<Project>
+
+  <!--
+    Settings shared by every project in the solution, so the four .csproj files
+    do not each restate them and cannot drift apart.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- Nullable reference types on everywhere: a null that reaches the ingestion
+         path is a bug, and the compiler is better at finding those than testing is. -->
+    <Nullable>enable</Nullable>
+
+    <!-- Byte-identical output from identical input, so a build can be verified. -->
+    <Deterministic>true</Deterministic>
+
+    <!-- The full recommended analyser set rather than the default subset. -->
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+
+    <!--
+      Three rules from the recommended set are suppressed deliberately, with reasons,
+      rather than dialling the whole analysis level back down:
+
+      CA1848  Use LoggerMessage delegates instead of the ILogger extension methods.
+              A real optimisation on a hot logging path. Every log call in this
+              gateway is either a start-up message or a rare event - registration,
+              a completed upload, a failed sweep. None is on the per-packet path,
+              so the source-generated delegates would add ceremony for no
+              measurable gain.
+
+      CA1873  The interpolated argument may be evaluated needlessly when logging is
+              disabled. Same reasoning: the affected calls are start-up and
+              per-upload, not per-packet.
+
+      CA1000  Do not declare static members on generic types. ApiResult<T>.Ok and
+              .Fail are the idiomatic factory pair for a result type; naming them
+              any other way would make every call site worse to read.
+    -->
+    <NoWarn>$(NoWarn);CA1848;CA1873;CA1000</NoWarn>
+
+    <!-- One version for every ASP.NET Core package, so the API and the client cannot
+         drift onto different patch levels. Raised whenever NuGet's audit reports an
+         advisory against the version in use: 10.0.10 to 10.0.13 for the hosting and
+         SignalR advisories, then 10.0.13 to 10.0.14 for the WebAssembly server one. -->
+    <AspNetCoreVersion>10.0.14</AspNetCoreVersion>
+
+    <!-- Assembly identity, shown by the gateway's health endpoint. -->
+    <Version>1.0.0</Version>
+    <Authors>Leago Tema</Authors>
+    <Product>Smart-X IoT Mesh Gateway</Product>
+    <Company>Smart-X</Company>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,21 @@
+# Keeps the build context to source only.
+#
+# Without this, COPY . . drops the host's build output into the image on top of the restore
+# the Dockerfile just did. The assets file written on Windows points at a Windows NuGet
+# folder, so the publish inside the container then fails looking for packages at paths that
+# do not exist there. It also makes the context far larger than it needs to be.
+**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+.git/
+.github/
+
+# Runtime state: the generated encryption key and the encrypted attachments.
+**/data/
+publish/
+publish-*/
+
+*.user
+*.suo
+docs/

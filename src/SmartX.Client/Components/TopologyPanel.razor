@@ -1,0 +1,130 @@
+@inject SmartXApiClient Api
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Deployment hierarchy</h3>
+        <span class="card__hint">Facility &rarr; Zone &rarr; Sub-zone &rarr; Node</span>
+        <button type="button" class="btn btn--sm spacer" @onclick="LoadAsync" disabled="@_busy">
+            @(_busy ? "Checking" : "Re-check")
+        </button>
+    </div>
+
+    <div class="card__body stack stack--tight">
+
+        @if (_busy && _forest is null)
+        {
+            <div class="empty">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Walking the hierarchy</span>
+            </div>
+        }
+        else if (_error is not null)
+        {
+            <div class="message message--error" role="alert">@_error</div>
+        }
+        else if (_forest is null || _forest.Trees.Count == 0)
+        {
+            <div class="empty">
+                <strong>Nothing to show</strong>
+                <span>Register a node to build a hierarchy.</span>
+            </div>
+        }
+        else
+        {
+            <div class="summary summary--inset">
+                <div class="figure">
+                    <span class="figure__label">Facilities</span>
+                    <span class="figure__value">@_forest.Trees.Count</span>
+                </div>
+                <div class="figure">
+                    <span class="figure__label">Elements checked</span>
+                    <span class="figure__value">@_forest.TotalElements</span>
+                </div>
+                <div class="figure">
+                    <span class="figure__label">Deepest tier</span>
+                    <span class="figure__value">@_forest.DeepestTier</span>
+                </div>
+                <div class="figure @(_forest.TotalErrors > 0 ? "figure--crit" : "figure--ok")">
+                    <span class="figure__label">Errors</span>
+                    <span class="figure__value">@_forest.TotalErrors</span>
+                </div>
+                <div class="figure @(_forest.TotalWarnings > 0 ? "figure--warn" : "")">
+                    <span class="figure__label">Warnings</span>
+                    <span class="figure__value">@_forest.TotalWarnings</span>
+                </div>
+            </div>
+
+            @* One facility per column on a wide screen, rather than one long page of trees. *@
+            <div class="split split--top">
+            @foreach (TopologyTreeDto tree in _forest.Trees)
+            {
+                <div class="card" @key="tree.Tree.Id">
+                    <div class="card__head">
+                        <h4 class="card__title">@tree.Tree.Name</h4>
+                        <span class="card__hint">
+                            @tree.Report.NodeCount elements, @tree.Report.MaxDepth tiers deep
+                        </span>
+                        <span class="status @(tree.Report.IsValid ? "status--ok" : "status--crit") spacer">
+                            <span class="status__dot" aria-hidden="true"></span>
+                            @(tree.Report.IsValid ? "Valid" : Format.Plural(tree.Report.ErrorCount, "error"))
+                        </span>
+                    </div>
+
+                    <div class="card__body">
+                        <div class="tree">
+                            <TreeNode Node="tree.Tree" IsRoot="true" />
+                        </div>
+
+                        @if (tree.Report.Issues.Count > 0)
+                        {
+                            <div class="stack stack--tight issue-list">
+                                @foreach (ValidationIssue issue in tree.Report.Issues.Take(10))
+                                {
+                                    <div class="message @(issue.Severity == ValidationSeverity.Error ? "message--error" : "")">
+                                        <div>
+                                            <div>@issue.Message</div>
+                                            <div class="feed__meta">@issue.Path</div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private TopologyForestDto? _forest;
+    private bool _busy;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            ApiResult<TopologyForestDto> result = await Api.GetTopologyAsync();
+
+            if (result.IsSuccess)
+            {
+                _forest = result.Value;
+            }
+            else
+            {
+                _error = result.ErrorMessage;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

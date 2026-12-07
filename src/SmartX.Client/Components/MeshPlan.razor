@@ -1,0 +1,270 @@
+@*
+    The site plan, drawn in metres so nothing is converted. It is turned a quarter (screen x is
+    the plan's y) so the long chain of zones fits a wide card.
+*@
+
+<div class="plan">
+    <svg viewBox="@ViewBox"
+         preserveAspectRatio="xMidYMid meet"
+         role="group"
+         aria-label="Mesh site plan. Select a node to trace its route to the gateway.">
+
+        <g class="plan__links">
+            @foreach (MeshLinkDto link in Links)
+            {
+                if (!Points.TryGetValue(link.FromId, out (double X, double Y) a)
+                    || !Points.TryGetValue(link.ToId, out (double X, double Y) b))
+                {
+                    continue;
+                }
+
+                <line class="plan__link @LinkClass(link)"
+                      x1="@Format.Svg(a.X)" y1="@Format.Svg(a.Y)"
+                      x2="@Format.Svg(b.X)" y2="@Format.Svg(b.Y)" />
+            }
+        </g>
+
+        @* Zones are labelled rather than every node; a node shows its name once selected. *@
+        @* Razor reads a bare <text> at the start of a code block as a directive, hence the g. *@
+        <g class="plan__zones" aria-hidden="true">
+            @foreach (PlanLabel label in ZoneLabels)
+            {
+                <g @key="label.Text">
+                    <text class="plan__zone" x="@Format.Svg(label.X)" y="@Format.Svg(label.Y)"
+                          text-anchor="@label.Anchor">@label.Text</text>
+                </g>
+            }
+        </g>
+
+        <g class="plan__nodes">
+            @foreach (MeshNodeDto node in Nodes)
+            {
+                (double x, double y) = Points[node.MacAddress];
+                bool selected = string.Equals(node.MacAddress, SelectedMac, StringComparison.OrdinalIgnoreCase);
+
+                <g class="plan__node @NodeClass(node) @(selected ? "plan__node--selected" : null)"
+                   @key="node.MacAddress">
+
+                    @if (node.IsGateway)
+                    {
+                        <rect x="@Format.Svg(x - 2.8)" y="@Format.Svg(y - 2.8)"
+                              width="5.6" height="5.6" rx="1" />
+                    }
+                    else
+                    {
+                        <circle cx="@Format.Svg(x)" cy="@Format.Svg(y)" r="1.7" />
+                    }
+
+                    @if (node.IsGateway && GatewayLabel is { } gatewayLabel)
+                    {
+                        <g>
+                            <text x="@Format.Svg(gatewayLabel.X)" y="@Format.Svg(gatewayLabel.Y)"
+                                  style="text-anchor: @gatewayLabel.Anchor; dominant-baseline: middle">@node.Label</text>
+                        </g>
+                    }
+                    else if (ShowsLabel(node, selected))
+                    {
+                        @* Above the dot, so it does not run into the zone names. *@
+                        <g>
+                            <text x="@Format.Svg(x)" y="@Format.Svg(y - 4.4)">@node.Label</text>
+                        </g>
+                    }
+
+                    @* Sits over the mark so the whole node is clickable, not just the dot. *@
+                    <circle class="plan__hit"
+                            cx="@Format.Svg(x)" cy="@Format.Svg(y)" r="3.6"
+                            role="button"
+                            tabindex="0"
+                            aria-pressed="@(selected ? "true" : "false")"
+                            aria-label="@Describe(node)"
+                            @onclick="() => OnSelect.InvokeAsync(node.MacAddress)"
+                            @onkeydown="e => OnKeyAsync(e, node.MacAddress)" />
+                </g>
+            }
+        </g>
+    </svg>
+
+    <ul class="plan__key">
+        <li><span class="plan__swatch plan__swatch--route"></span>Selected route</li>
+        <li><span class="plan__swatch plan__swatch--tree"></span>Routing tree</li>
+        <li><span class="plan__swatch plan__swatch--spare"></span>Link in range, unused</li>
+        <li><span class="plan__swatch plan__swatch--offline"></span>Off the air</li>
+    </ul>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MeshNodeDto> Nodes { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MeshLinkDto> Links { get; set; } = [];
+
+    [Parameter]
+    public string? SelectedMac { get; set; }
+
+    [Parameter]
+    public MeshRouteDto? Route { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnSelect { get; set; }
+
+    // A label's position on screen and which side of that point the text runs.
+    private sealed record PlanLabel(string Text, double X, double Y, string Anchor);
+
+    private Dictionary<string, (double X, double Y)> Points { get; set; } = [];
+
+    private List<PlanLabel> ZoneLabels { get; set; } = [];
+
+    private PlanLabel? GatewayLabel { get; set; }
+
+    private HashSet<string> RouteLinks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    private string ViewBox { get; set; } = "0 0 100 100";
+
+    protected override void OnParametersSet()
+    {
+        // The quarter turn described at the top of the file.
+        Points = Nodes.ToDictionary(
+            node => node.MacAddress,
+            node => (node.Y, node.X),
+            StringComparer.OrdinalIgnoreCase);
+
+        RouteLinks = Route is null
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : [.. Route.Hops.Select(hop => Key(hop.FromId, hop.ToId))];
+
+        List<(string Zone, (double X, double Y) Centre)> zones =
+        [
+            .. Nodes
+                .Where(node => !node.IsGateway)
+                .GroupBy(node => node.Zone, StringComparer.OrdinalIgnoreCase)
+                .Select(zone => (
+                    zone.Key,
+                    (zone.Average(node => Points[node.MacAddress].X),
+                     zone.Average(node => Points[node.MacAddress].Y))))
+        ];
+
+        // Zone labels go outside the curve of zones, pointing away from its middle, where no
+        // link crosses them.
+        (double X, double Y) middle = zones.Count == 0
+            ? (0d, 0d)
+            : (zones.Average(zone => zone.Centre.X), zones.Average(zone => zone.Centre.Y));
+
+        ZoneLabels = [.. zones.Select(zone => LabelOutside(zone.Zone.ToUpperInvariant(), zone.Centre, middle, 9d))];
+
+        MeshNodeDto? gateway = Nodes.FirstOrDefault(node => node.IsGateway);
+
+        GatewayLabel = gateway is null
+            ? null
+            : LabelOutside(gateway.Label, Points[gateway.MacAddress], middle, 5.5d);
+
+        ViewBox = BuildViewBox();
+    }
+
+    private static PlanLabel LabelOutside(
+        string text,
+        (double X, double Y) at,
+        (double X, double Y) middle,
+        double distance)
+    {
+        double dx = at.X - middle.X;
+        double dy = at.Y - middle.Y;
+        double length = Math.Sqrt((dx * dx) + (dy * dy));
+
+        (dx, dy) = length < 0.001 ? (0d, 1d) : (dx / length, dy / length);
+
+        // Text pointing left or right runs away from the zone; text above or below is
+        // centred on it.
+        string anchor = dx > 0.4 ? "start" : dx < -0.4 ? "end" : "middle";
+
+        return new PlanLabel(text, at.X + (dx * distance), at.Y + (dy * distance), anchor);
+    }
+
+    // Everything else would just be two dozen overlapping labels.
+    private static bool ShowsLabel(MeshNodeDto node, bool selected) =>
+        selected || !node.IsOnline || !node.IsReachable;
+
+    private string BuildViewBox()
+    {
+        if (Points.Count == 0)
+        {
+            return "0 0 100 100";
+        }
+
+        // Enough room for a node's mark and the name above it.
+        const double margin = 7d;
+
+        double minX = Points.Values.Min(p => p.X) - margin;
+        double maxX = Points.Values.Max(p => p.X) + margin;
+        double minY = Points.Values.Min(p => p.Y) - margin;
+        double maxY = Points.Values.Max(p => p.Y) + margin;
+
+        // Labels can sit further out than any node. The text has not been drawn yet, so
+        // its width is estimated from the number of characters.
+        var labels = new List<PlanLabel>(ZoneLabels);
+
+        if (GatewayLabel is not null)
+        {
+            labels.Add(GatewayLabel);
+        }
+
+        foreach (PlanLabel label in labels)
+        {
+            double width = label.Text.Length * 2.3d;
+
+            (double left, double right) = label.Anchor switch
+            {
+                "start" => (label.X, label.X + width),
+                "end" => (label.X - width, label.X),
+                _ => (label.X - (width / 2d), label.X + (width / 2d)),
+            };
+
+            minX = Math.Min(minX, left - 2d);
+            maxX = Math.Max(maxX, right + 2d);
+            minY = Math.Min(minY, label.Y - 4d);
+            maxY = Math.Max(maxY, label.Y + 4d);
+        }
+
+        return string.Join(' ',
+            Format.Svg(minX),
+            Format.Svg(minY),
+            Format.Svg(Math.Max(maxX - minX, 1d)),
+            Format.Svg(Math.Max(maxY - minY, 1d)));
+    }
+
+    private static string Key(string from, string to) =>
+        string.CompareOrdinal(from, to) <= 0 ? $"{from}|{to}" : $"{to}|{from}";
+
+    private string LinkClass(MeshLinkDto link) =>
+        RouteLinks.Contains(Key(link.FromId, link.ToId)) ? "plan__link--route"
+        : link.InSpanningTree ? "plan__link--tree"
+        : "plan__link--spare";
+
+    private static string NodeClass(MeshNodeDto node) =>
+        node.IsGateway ? "plan__node--gateway"
+        : !node.IsOnline ? "plan__node--offline"
+        : !node.IsReachable ? "plan__node--cut"
+        : "plan__node--live";
+
+    private static string Describe(MeshNodeDto node)
+    {
+        if (node.IsGateway)
+        {
+            return "Gateway";
+        }
+
+        string state = !node.IsOnline ? "off the air"
+            : !node.IsReachable ? "online but cut off from the gateway"
+            : $"{Format.Plural(node.Hops, "hop")} from the gateway";
+
+        return $"{node.Label}, {node.Zone}, {state}";
+    }
+
+    private async Task OnKeyAsync(KeyboardEventArgs e, string macAddress)
+    {
+        if (e.Key is "Enter" or " ")
+        {
+            await OnSelect.InvokeAsync(macAddress);
+        }
+    }
+}

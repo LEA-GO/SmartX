@@ -1,0 +1,96 @@
+name: build-and-test
+
+# Builds, tests and publishes on every push and pull request to main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Keyed on the project files, so a source-only change reuses the packages.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props') }}
+          restore-keys: ${{ runner.os }}-nuget-
+
+      - name: Restore
+        run: dotnet restore
+
+      # Warnings are errors here but not locally, so they block main without
+      # blocking work in progress.
+      - name: Build
+        run: dotnet build --configuration Release --no-restore /warnaserror
+
+      - name: Test
+        run: dotnet test --configuration Release --no-build --verbosity normal
+
+      # Publishing is where the Blazor client gets copied into the API's wwwroot,
+      # so a plain build does not prove this works.
+      - name: Publish
+        run: dotnet publish src/SmartX.Api/SmartX.Api.csproj --configuration Release --no-build --output ./publish
+
+      # The published index.html once kept the SDK's unresolved "#[.{fingerprint}]"
+      # placeholder in its script tag, so the app never booted even though dotnet run
+      # worked (change record entry 5). This checks every script and stylesheet the
+      # published page references actually exists.
+      - name: Verify the published client can boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT=./publish/wwwroot
+          INDEX="$ROOT/index.html"
+          test -f "$INDEX" || { echo "::error::index.html missing from the published output"; exit 1; }
+
+          # Attribute values only, so a comment that mentions a placeholder is ignored.
+          REFS=$(grep -oE '(src|href)="[^"]+"' "$INDEX" | sed -E 's/.*="([^"]+)"/\1/')
+
+          FAILED=0
+          for REF in $REFS; do
+            case "$REF" in
+              http*|//*|data:*|\#*) continue ;;   # external or in-page, not our concern
+            esac
+
+            if printf '%s' "$REF" | grep -q '#\['; then
+              echo "::error::index.html has an unresolved static-asset placeholder: $REF"
+              FAILED=1
+              continue
+            fi
+
+            case "$REF" in
+              *.js|*.css)
+                test -f "$ROOT/${REF#/}" || {
+                  echo "::error::index.html references a missing asset: $REF"
+                  FAILED=1
+                }
+                ;;
+            esac
+          done
+
+          if [ "$FAILED" -eq 0 ]; then
+            echo "Published client references only assets that exist."
+          fi
+          exit $FAILED
+
+      - name: Upload published gateway
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartx-gateway
+          path: ./publish
+          retention-days: 7

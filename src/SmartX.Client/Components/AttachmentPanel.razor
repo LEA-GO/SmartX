@@ -1,0 +1,211 @@
+@inject SmartXApiClient Api
+
+@* The file stream goes to the API as it is, not into a byte array, so the server can stream it. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Attachments</h3>
+        <span class="card__hint">Config files, photos and logs, encrypted on the gateway</span>
+    </div>
+
+    <div class="card__body stack stack--tight">
+
+        <div class="field-group field-group--narrow">
+            <label for="attach-node">Node</label>
+            <select id="attach-node" class="select" @bind="_selectedMac" @bind:after="LoadAttachmentsAsync">
+                <option value="">Choose a node...</option>
+                @foreach (SensorProfileDto profile in Profiles)
+                {
+                    <option value="@profile.MacAddress">@profile.NodeLabel — @profile.Placement</option>
+                }
+            </select>
+        </div>
+
+        <label class="dropzone">
+            <InputFile OnChange="UploadAsync" disabled="@(_busy || string.IsNullOrEmpty(_selectedMac))" />
+
+            @if (_busy)
+            {
+                <span class="spinner" aria-hidden="true"></span>
+                <strong>Uploading @_uploadingName</strong>
+                <span class="field__hint">Encrypting on arrival.</span>
+            }
+            else if (string.IsNullOrEmpty(_selectedMac))
+            {
+                <strong>Choose a node first</strong>
+                <span class="field__hint">An attachment always belongs to one node.</span>
+            }
+            else
+            {
+                <strong>Drop a file here, or click to browse</strong>
+                <span class="field__hint">Up to @Format.Bytes(MaxBytes) per file.</span>
+            }
+        </label>
+
+        @if (_message is not null)
+        {
+            <div class="message @_messageClass" role="status">
+                <span>@_message</span>
+            </div>
+        }
+
+        @if (_loading)
+        {
+            <div class="empty">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Loading attachments</span>
+            </div>
+        }
+        else if (_attachments.Count > 0)
+        {
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th scope="col">File</th>
+                            <th scope="col">Type</th>
+                            <th scope="col">Size</th>
+                            <th scope="col">Checksum</th>
+                            <th scope="col"><span class="visually-hidden">Actions</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (AttachmentDescriptor file in _attachments)
+                        {
+                            <tr @key="file.Id">
+                                <td>
+                                    <div class="table__strong">@file.FileName</div>
+                                    <div class="feed__meta">
+                                        <span class="status status--ok">
+                                            <span class="status__dot" aria-hidden="true"></span>
+                                            Encrypted
+                                        </span>
+                                        <span>@Format.Ago(file.UploadedUtc, DateTimeOffset.UtcNow)</span>
+                                    </div>
+                                </td>
+                                <td class="subtle">@file.ContentType</td>
+                                <td class="mono">@Format.Bytes(file.SizeBytes)</td>
+                                <td class="mono subtle" title="@file.Sha256">
+                                    @(file.Sha256.Length > 10 ? file.Sha256[..10] : file.Sha256)
+                                </td>
+                                <td>
+                                    <a class="btn btn--sm" href="api/attachments/@file.Id" download="@file.FileName">
+                                        Download
+                                    </a>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(_selectedMac))
+        {
+            <div class="empty">
+                <strong>No attachments yet</strong>
+                <span>Files uploaded for this node will appear here.</span>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<SensorProfileDto> Profiles { get; set; } = [];
+
+    [Parameter]
+    public EventCallback OnUploaded { get; set; }
+
+    private const long MaxBytes = 256L * 1024 * 1024;
+
+    private string _selectedMac = string.Empty;
+    private List<AttachmentDescriptor> _attachments = [];
+    private bool _busy;
+    private bool _loading;
+    private string? _uploadingName;
+    private string? _message;
+    private string _messageClass = "message--ok";
+
+    // Driven by @bind:after so the list reloads as soon as the choice changes, rather
+    // than waiting for the parent's next refresh.
+    private async Task LoadAttachmentsAsync()
+    {
+        if (string.IsNullOrEmpty(_selectedMac))
+        {
+            _attachments = [];
+            return;
+        }
+
+        _loading = true;
+
+        try
+        {
+            ApiResult<List<AttachmentDescriptor>> result = await Api.GetAttachmentsAsync(_selectedMac);
+            _attachments = result.IsSuccess ? result.Value ?? [] : [];
+
+            if (!result.IsSuccess)
+            {
+                _messageClass = "message--error";
+                _message = result.ErrorMessage;
+            }
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs args)
+    {
+        if (string.IsNullOrEmpty(_selectedMac))
+        {
+            return;
+        }
+
+        IBrowserFile file = args.File;
+
+        if (file.Size > MaxBytes)
+        {
+            _messageClass = "message--error";
+            _message = $"{file.Name} is {Format.Bytes(file.Size)}, over the {Format.Bytes(MaxBytes)} limit.";
+            return;
+        }
+
+        _busy = true;
+        _uploadingName = file.Name;
+        _message = null;
+
+        try
+        {
+            // OpenReadStream needs an explicit limit; Blazor defaults to 512 KB to stop a
+            // page pulling a huge file into the WebAssembly heap.
+            await using Stream stream = file.OpenReadStream(MaxBytes);
+
+            ApiResult<List<AttachmentDescriptor>> result =
+                await Api.UploadAttachmentAsync(_selectedMac, file.Name, file.ContentType, stream);
+
+            if (result.IsSuccess)
+            {
+                _messageClass = "message--ok";
+                _message = $"{file.Name} uploaded and encrypted ({Format.Bytes(file.Size)}).";
+                await LoadAttachmentsAsync();
+                await OnUploaded.InvokeAsync();
+            }
+            else
+            {
+                _messageClass = "message--error";
+                _message = result.ErrorMessage;
+            }
+        }
+        catch (IOException ex)
+        {
+            _messageClass = "message--error";
+            _message = $"Could not read {file.Name}: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+            _uploadingName = null;
+        }
+    }
+}

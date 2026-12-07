@@ -1,0 +1,282 @@
+@inject SmartXApiClient Api
+
+@* One node's readings for a chosen window, already in timestamp order from the AVL tree. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Timeline</h3>
+        <span class="card__hint">
+            @if (_history is { } history)
+            {
+                <text>@history.NodeLabel &middot; @history.Points.Count of @history.StoredPoints stored</text>
+            }
+            else
+            {
+                <text>Select a node to see its history</text>
+            }
+        </span>
+
+        <div class="row spacer">
+            @foreach ((string label, int minutes) in Windows)
+            {
+                <button type="button"
+                        class="btn btn--sm @(!_custom && _minutes == minutes ? "btn--primary" : null)"
+                        @onclick="() => SelectWindowAsync(minutes)">
+                    @label
+                </button>
+            }
+            <button type="button"
+                    class="btn btn--sm @(_custom ? "btn--primary" : null)"
+                    @onclick="ShowCustom">
+                Custom
+            </button>
+        </div>
+    </div>
+
+    @if (_custom && !string.IsNullOrEmpty(MacAddress))
+    {
+        <div class="range">
+            <label class="range__field">
+                From
+                <input type="time" step="1" class="input input--inline" @bind="_from" />
+            </label>
+            <label class="range__field">
+                To
+                <input type="time" step="1" class="input input--inline" @bind="_to" />
+            </label>
+            <button type="button" class="btn btn--sm btn--primary" @onclick="ApplyCustomAsync">Apply</button>
+            <span class="muted">Today, local time</span>
+            @if (_rangeError is not null)
+            {
+                <span class="field__error" role="alert">@_rangeError</span>
+            }
+        </div>
+    }
+
+    <div class="card__body">
+        @if (string.IsNullOrEmpty(MacAddress))
+        {
+            <div class="empty">
+                <strong>No node selected</strong>
+                <span>Choose one from the list to see how it has been behaving.</span>
+            </div>
+        }
+        else if (_loading && _history is null)
+        {
+            <div class="empty">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Reading the log</span>
+            </div>
+        }
+        else if (_history is null || _history.Points.Count < 2)
+        {
+            <div class="empty">
+                <strong>Not enough history yet</strong>
+                <span>
+                    @(_custom
+                        ? "This node has fewer than two readings between those times."
+                        : $"This node has not reported enough readings in the last {Format.Plural(_minutes, "minute")}.")
+                </span>
+            </div>
+        }
+        else
+        {
+            <Sparkline Values="_values"
+                       Colour="var(--accent)"
+                       AriaLabel="@($"{_history.NodeLabel}, {_history.Points.Count} readings")" />
+
+            <div class="summary summary--inset">
+                <div class="figure">
+                    <span class="figure__label">Latest</span>
+                    <span class="figure__value">
+                        @_values[^1].ToString("N1")<span class="figure__unit">@_history.Unit</span>
+                    </span>
+                </div>
+                <div class="figure">
+                    <span class="figure__label">Lowest</span>
+                    <span class="figure__value">@_values.Min().ToString("N1")</span>
+                </div>
+                <div class="figure">
+                    <span class="figure__label">Highest</span>
+                    <span class="figure__value">@_values.Max().ToString("N1")</span>
+                </div>
+                <div class="figure">
+                    <span class="figure__label">Points returned</span>
+                    <span class="figure__value">@_values.Count</span>
+                </div>
+            </div>
+
+            <p class="muted">
+                @Format.ExactTime(_history.FromUtc) to @Format.ExactTime(_history.ToUtc).
+                Longer windows are thinned before they are sent, so the chart stays the same
+                size however much history the node has.
+            </p>
+
+            <div class="table-wrap table-wrap--scroll">
+                <table class="table table--log">
+                    <thead>
+                        <tr>
+                            <th scope="col">Time</th>
+                            <th scope="col">Reading</th>
+                            <th scope="col">State</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (TelemetryPointDto point in NewestFirst)
+                        {
+                            <tr>
+                                <td class="mono">@Format.LogTime(point.TimestampUtc)</td>
+                                <td class="mono">@point.Value.ToString("N1") @_history.Unit</td>
+                                <td>
+                                    <span class="status status--@Format.StateClass(point.Health)">
+                                        <span class="status__dot" aria-hidden="true"></span>
+                                        @Format.StateLabel(point.Health)
+                                    </span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public string? MacAddress { get; set; }
+
+    // Set by the page after a command, so the chart shows the effect at once.
+    [Parameter]
+    public int Revision { get; set; }
+
+    private static readonly (string Label, int Minutes)[] Windows =
+        [("1m", 1), ("5m", 5), ("15m", 15)];
+
+    private DeviceHistoryResponse? _history;
+    private List<double> _values = [];
+    private string? _loadedFor;
+    private int _loadedRevision = -1;
+    private int _minutes = 5;
+    private bool _loading;
+    private int _requests;
+
+    // TimeOnly rather than string: Blazor only binds a time input to a date or time type.
+    private bool _custom;
+    private TimeOnly? _from;
+    private TimeOnly? _to;
+    private string? _rangeError;
+
+    private IEnumerable<TelemetryPointDto> NewestFirst =>
+        _history is null ? [] : _history.Points.Reverse();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.IsNullOrEmpty(MacAddress))
+        {
+            // Also drops any request still in flight for the node that was deselected.
+            _requests++;
+            _loading = false;
+            _history = null;
+            _loadedFor = null;
+            return;
+        }
+
+        if (_loadedFor != MacAddress || _loadedRevision != Revision)
+        {
+            _loadedFor = MacAddress;
+            _loadedRevision = Revision;
+            await LoadAsync();
+        }
+    }
+
+    private async Task SelectWindowAsync(int minutes)
+    {
+        _custom = false;
+        _minutes = minutes;
+        await LoadAsync();
+    }
+
+    // Starts the custom range at the last fifteen minutes, so Apply works as it is. Just
+    // after midnight it starts at 00:00 instead, because the range is always today.
+    private void ShowCustom()
+    {
+        _custom = true;
+        _rangeError = null;
+
+        DateTime now = DateTime.Now;
+        DateTime start = now.AddMinutes(-15);
+
+        _from = start.Date == now.Date ? new TimeOnly(start.Hour, start.Minute, start.Second) : TimeOnly.MinValue;
+        _to = new TimeOnly(now.Hour, now.Minute, now.Second);
+    }
+
+    private async Task ApplyCustomAsync()
+    {
+        if (_from is not TimeOnly from || _to is not TimeOnly to)
+        {
+            _rangeError = "Enter both times.";
+            return;
+        }
+
+        if (from >= to)
+        {
+            _rangeError = "The start has to come before the end.";
+            return;
+        }
+
+        _rangeError = null;
+        await LoadAsync(TodayAt(from), TodayAt(to));
+    }
+
+    // The inputs are local wall-clock times today; the gateway wants UTC.
+    private static DateTimeOffset TodayAt(TimeOnly time)
+    {
+        DateTime local = DateTime.Today.Add(time.ToTimeSpan());
+        return new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local)).ToUniversalTime();
+    }
+
+    private Task LoadAsync()
+    {
+        if (_custom && _from is TimeOnly from && _to is TimeOnly to && from < to)
+        {
+            return LoadAsync(TodayAt(from), TodayAt(to));
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return LoadAsync(now.AddMinutes(-_minutes), now);
+    }
+
+    private async Task LoadAsync(DateTimeOffset fromUtc, DateTimeOffset toUtc)
+    {
+        if (string.IsNullOrEmpty(MacAddress))
+        {
+            return;
+        }
+
+        // Numbered so a slow answer for an earlier node or window cannot replace a newer one.
+        int request = ++_requests;
+        _loading = true;
+
+        ApiResult<DeviceHistoryResponse> result =
+            await Api.GetDeviceHistoryAsync(MacAddress, fromUtc, toUtc);
+
+        if (request != _requests)
+        {
+            return;
+        }
+
+        _loading = false;
+
+        if (result is { IsSuccess: true, Value: { } history })
+        {
+            _history = history;
+            _values = [.. history.Points.Select(p => p.Value)];
+        }
+        else
+        {
+            _history = null;
+            _values = [];
+        }
+    }
+}

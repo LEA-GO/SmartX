@@ -1,0 +1,102 @@
+@* Diagnostics for the selected node. It is announced when it opens and closes with Escape. *@
+
+<section class="detail"
+         role="region"
+         aria-live="polite"
+         aria-label="Node diagnostics"
+         tabindex="-1"
+         @ref="_panel"
+         @onkeydown="OnKeyDown">
+
+    <header class="detail__head">
+        <h3 class="card__title">@Node.NodeLabel</h3>
+        <span class="status status--@Format.StateClass(Node.Health)">
+            <span class="status__dot" aria-hidden="true"></span>
+            @Format.StateLabel(Node.Health)
+        </span>
+        <button type="button" class="btn btn--quiet btn--sm spacer" @onclick="OnClose">
+            Close
+        </button>
+    </header>
+
+    <dl class="detail__list">
+        <div>
+            <dt>Address</dt>
+            <dd class="mono">@Node.MacAddress</dd>
+        </div>
+        <div>
+            <dt>Location</dt>
+            <dd>@Node.Placement</dd>
+        </div>
+        <div>
+            <dt>Category</dt>
+            <dd>@Node.Category.DisplayName()</dd>
+        </div>
+        <div>
+            <dt>Latest reading</dt>
+            <dd class="mono">@Format.Reading(Node.LastValue, Node.Category)@Node.Unit</dd>
+        </div>
+        <div>
+            <dt>Normal range</dt>
+            <dd class="mono">
+                @Node.Mean.ToString("N2")@Node.Unit &plusmn; @Node.StandardDeviation.ToString("N2")
+            </dd>
+        </div>
+        <div>
+            <dt>Deviation</dt>
+            <dd class="mono">@Node.ZScore.ToString("N2") sigma</dd>
+        </div>
+        <div>
+            <dt>Readings used</dt>
+            <dd class="mono">@Node.SampleCount</dd>
+        </div>
+        <div>
+            <dt>Last seen</dt>
+            <dd>
+                @if (Node.LastSeenUtc is { } seen)
+                {
+                    <time datetime="@seen.ToString("o")">
+                        @Format.ExactTime(seen) (@Format.Ago(seen, ServerTime))
+                    </time>
+                }
+                else
+                {
+                    <text>never</text>
+                }
+            </dd>
+        </div>
+    </dl>
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public NodeView Node { get; set; } = default!;
+
+    [Parameter]
+    public DateTimeOffset ServerTime { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    private ElementReference _panel;
+    private string? _focusedFor;
+
+    // Focus moves to the panel the first time it opens for a node, so a keyboard user
+    // lands on the detail rather than having to hunt for it.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusedFor != Node.MacAddress)
+        {
+            _focusedFor = Node.MacAddress;
+            await _panel.FocusAsync();
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            await OnClose.InvokeAsync();
+        }
+    }
+}

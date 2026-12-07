@@ -1,0 +1,87 @@
+@* Standing faults, one per node and kind, with how many repeats the set absorbed. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Active faults</h3>
+        <span class="card__hint">
+            @Format.Plural(Faults.Count, "fault") &middot; @Format.Plural(SuppressedDuplicates, "repeat") absorbed
+        </span>
+    </div>
+
+    <div class="card__body card__body--flush">
+        @if (Faults.Count == 0)
+        {
+            <div class="empty">
+                <strong>Nothing standing</strong>
+                <span>Every node is reporting inside its normal range.</span>
+            </div>
+        }
+        else
+        {
+            <div class="feed" aria-label="Active faults" aria-live="polite">
+                @foreach (FaultDto fault in Faults)
+                {
+                    <article class="feed__item" @key="@($"{fault.MacAddress}-{fault.Kind}")">
+                        <span class="feed__dot"
+                              style="background: @Colour(fault.Kind);"
+                              aria-hidden="true"></span>
+
+                        <div class="feed__body">
+                            <div class="feed__title">
+                                <span>@fault.NodeLabel</span>
+                                <span class="status status--@Class(fault.Kind)">@Label(fault.Kind)</span>
+                            </div>
+                            <div class="feed__message">@fault.Message</div>
+                            <div class="feed__meta">
+                                <span class="mono">@fault.MacAddress</span> &middot;
+                                since @Format.ExactTime(fault.RaisedUtc)
+                                (@Format.Ago(fault.RaisedUtc, ServerTime))
+                            </div>
+                        </div>
+
+                        <button type="button"
+                                class="btn btn--sm"
+                                @onclick="() => OnInspect.InvokeAsync(fault.MacAddress)">
+                            Inspect
+                        </button>
+                    </article>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<FaultDto> Faults { get; set; } = [];
+
+    [Parameter]
+    public long SuppressedDuplicates { get; set; }
+
+    [Parameter]
+    public DateTimeOffset ServerTime { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnInspect { get; set; }
+
+    private static string Class(FaultKind kind) => kind switch
+    {
+        FaultKind.Critical => "crit",
+        FaultKind.OutOfRange => "warn",
+        _ => "off",
+    };
+
+    private static string Label(FaultKind kind) => kind switch
+    {
+        FaultKind.Critical => "Critical",
+        FaultKind.OutOfRange => "Out of range",
+        _ => "Offline",
+    };
+
+    private static string Colour(FaultKind kind) => kind switch
+    {
+        FaultKind.Critical => "var(--alarm-crit)",
+        FaultKind.OutOfRange => "var(--alarm-abnormal)",
+        _ => "var(--offline)",
+    };
+}

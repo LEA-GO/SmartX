@@ -1,0 +1,115 @@
+@* What the gateway thinks should happen next. Every row says what it is based on, because
+   advice that cannot explain itself does not get acted on. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Suggested actions</h3>
+        <span class="card__hint">
+            @if (Engine is { } stats)
+            {
+                <text>@Format.Plural(stats.LearnedTransitions, "pattern") from @Format.Plural(stats.ObservedActions, "action")</text>
+            }
+            else
+            {
+                <text>Learning from what you do</text>
+            }
+        </span>
+    </div>
+
+    <div class="card__body card__body--flush">
+        @if (Suggestions.Count == 0)
+        {
+            <div class="empty">
+                <strong>Nothing needs attention</strong>
+                <span>
+                    Suggestions appear as soon as a node faults, and the engine adds its own
+                    once it has seen the same action follow the same trigger twice.
+                </span>
+            </div>
+        }
+        else
+        {
+            <div class="feed" aria-label="Suggested actions">
+                @foreach (SuggestionDto suggestion in Suggestions)
+                {
+                    <article class="feed__item" @key="suggestion.Title">
+                        <span class="feed__dot"
+                              style="background: @Colour(suggestion);"
+                              aria-hidden="true"></span>
+
+                        <div class="feed__body">
+                            <div class="feed__title">
+                                <span>@suggestion.Title</span>
+
+                                @if (suggestion.HasConfidence)
+                                {
+                                    <span class="status status--info" title="How often this followed the same trigger before">
+                                        @Percent(suggestion.Confidence) confident
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="status status--warn" title="From a rule about the equipment, not from history">
+                                        Recommended
+                                    </span>
+                                }
+                            </div>
+                            <div class="feed__message">@suggestion.Reason</div>
+                        </div>
+
+                        @if (suggestion.IsActionable)
+                        {
+                            <button type="button"
+                                    class="btn btn--primary btn--sm"
+                                    disabled="@Busy"
+                                    @onclick="() => OnApply.InvokeAsync(suggestion)">
+                                Apply
+                            </button>
+                        }
+                        else if (suggestion.MacAddress is { Length: > 0 } mac)
+                        {
+                            <button type="button"
+                                    class="btn btn--sm"
+                                    @onclick="() => OnInspect.InvokeAsync(mac)">
+                                Inspect
+                            </button>
+                        }
+                    </article>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<SuggestionDto> Suggestions { get; set; } = [];
+
+    [Parameter]
+    public SuggestionEngineStats? Engine { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter]
+    public EventCallback<SuggestionDto> OnApply { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnInspect { get; set; }
+
+    // A pattern seen once among a few hundred actions still rounds down to 0%, which reads
+    // as no confidence at all rather than very little.
+    private static string Percent(double confidence)
+    {
+        double percent = confidence * 100d;
+
+        return percent < 1d
+            ? "<1%"
+            : percent.ToString("N0", System.Globalization.CultureInfo.CurrentCulture) + "%";
+    }
+
+    // Rules answer a fault that is standing right now, so they get the warning colour;
+    // learned suggestions are quieter.
+    private static string Colour(SuggestionDto suggestion) =>
+        suggestion.HasConfidence ? "var(--accent)" : "var(--alarm-abnormal)";
+}

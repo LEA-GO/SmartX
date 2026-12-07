@@ -1,0 +1,117 @@
+@using System.Text
+
+@* One SVG path in a fixed viewBox that stretches to fit, so resizing needs no recalculation. *@
+
+<svg class="node__spark"
+     viewBox="0 0 100 30"
+     preserveAspectRatio="none"
+     role="img"
+     aria-label="@AriaLabel"
+     focusable="false">
+
+    @if (_line is null)
+    {
+        @* No readings yet, or the node is offline: a dashed line reads as "nothing is
+           arriving" more clearly than an empty box. *@
+        <line x1="0" y1="15" x2="100" y2="15"
+              stroke="@Colour" stroke-width="1" stroke-dasharray="3 3"
+              opacity="0.5" vector-effect="non-scaling-stroke" />
+    }
+    else
+    {
+        <path d="@_line"
+              fill="none"
+              stroke="@Colour"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              vector-effect="non-scaling-stroke" />
+
+        <circle cx="@_lastX" cy="@_lastY" r="1.6" fill="@Colour" vector-effect="non-scaling-stroke" />
+    }
+</svg>
+
+@code {
+    // Readings oldest first.
+    [Parameter, EditorRequired]
+    public IReadOnlyList<double> Values { get; set; } = [];
+
+    [Parameter]
+    public string Colour { get; set; } = "currentColor";
+
+    [Parameter]
+    public string AriaLabel { get; set; } = "Recent readings";
+
+    private string? _line;
+    private string? _lastX;
+    private string? _lastY;
+
+    // Built here rather than in the markup so the path is worked out once per data
+    // change instead of on every render.
+    protected override void OnParametersSet()
+    {
+        _line = null;
+        _lastX = null;
+        _lastY = null;
+
+        if (Values.Count < 2)
+        {
+            return;
+        }
+
+        double min = double.MaxValue;
+        double max = double.MinValue;
+
+        foreach (double value in Values)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                continue;
+            }
+
+            min = Math.Min(min, value);
+            max = Math.Max(max, value);
+        }
+
+        if (min > max)
+        {
+            return;
+        }
+
+        // A flat series has no range to scale by, so give it one and draw it centred.
+        double range = max - min;
+
+        if (range < 1e-9)
+        {
+            range = 1d;
+            min -= 0.5d;
+        }
+
+        const double top = 3d;
+        const double height = 24d;
+        double step = 100d / (Values.Count - 1);
+
+        var path = new StringBuilder(Values.Count * 12);
+
+        for (int i = 0; i < Values.Count; i++)
+        {
+            double x = i * step;
+
+            // SVG's y axis grows downwards, so the normalised value is inverted.
+            double y = top + ((1d - ((Values[i] - min) / range)) * height);
+
+            path.Append(i == 0 ? "M " : " L ")
+                .Append(Format.Svg(x))
+                .Append(' ')
+                .Append(Format.Svg(y));
+
+            if (i == Values.Count - 1)
+            {
+                _lastX = Format.Svg(x);
+                _lastY = Format.Svg(y);
+            }
+        }
+
+        _line = path.ToString();
+    }
+}

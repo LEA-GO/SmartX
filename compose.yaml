@@ -1,0 +1,45 @@
+# Smart-X Gateway in a container.
+#
+#   docker compose up --build
+#   then open http://localhost:8080
+
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: smartx-gateway:latest
+    container_name: smartx-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+
+      # These override the matching keys in appsettings.json (__ separates sections),
+      # so settings can change without rebuilding the image.
+      Gateway__DataDirectory: /app/data
+      Gateway__EnableSimulator: "true"
+      Gateway__SimulatedNodeCount: "24"
+      Gateway__SimulatorTickMs: "250"
+
+      # Operator sign-in uses your own Firebase project (see docs/technical-guide.md).
+      # Put FIREBASE_PROJECT_ID and FIREBASE_API_KEY in a .env file next to this one:
+      # Docker Compose reads it automatically, and Git ignores it.
+      Gateway__Firebase__ProjectId: ${FIREBASE_PROJECT_ID:-}
+      Gateway__Firebase__ApiKey: ${FIREBASE_API_KEY:-}
+
+      # Leave unset for a development key generated into the mounted volume.
+      # For anything beyond local use, supply a base64 32-byte key here from a
+      # secret store rather than committing one.
+      # Gateway__MasterKeyBase64: ""
+
+    volumes:
+      # Keeps the attachments and the generated key across restarts. Without it each
+      # start would get a fresh key and earlier uploads could no longer be decrypted.
+      - smartx-data:/app/data
+
+    # The health check is in the Dockerfile, so it applies however the image is run.
+    restart: unless-stopped
+
+volumes:
+  smartx-data:

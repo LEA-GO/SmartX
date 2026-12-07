@@ -1,0 +1,293 @@
+@inject SmartXApiClient Api
+
+@* Uses the same validator as the API, which checks again for calls that skip the form. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Register a node</h3>
+    </div>
+
+    <div class="card__body">
+        <EditForm Model="_model" OnValidSubmit="SubmitAsync" FormName="register-sensor">
+            <div class="form-grid">
+
+                <div class="field-group">
+                    <label for="mac">MAC address</label>
+                    <input id="mac"
+                           class="input mono @(ErrorFor("MacAddress") is null ? null : "input--invalid")"
+                           @bind="_model.MacAddress"
+                           @bind:event="oninput"
+                           placeholder="A4:CF:12:9B:04:7E"
+                           autocomplete="off"
+                           spellcheck="false"
+                           aria-describedby="mac-help" />
+                    @if (ErrorFor("MacAddress") is { } macError)
+                    {
+                        <span class="field__error" role="alert">@macError</span>
+                    }
+                    else
+                    {
+                        <span class="field__hint" id="mac-help">Colons, hyphens or plain hex.</span>
+                    }
+                </div>
+
+                <div class="field-group">
+                    <label for="label">Node label</label>
+                    <input id="label"
+                           class="input @(ErrorFor("NodeLabel") is null ? null : "input--invalid")"
+                           @bind="_model.NodeLabel"
+                           @bind:event="oninput"
+                           placeholder="SOIL-14"
+                           autocomplete="off" />
+                    @if (ErrorFor("NodeLabel") is { } labelError)
+                    {
+                        <span class="field__error" role="alert">@labelError</span>
+                    }
+                </div>
+
+                <div class="field-group">
+                    <label for="category">Sensor category</label>
+                    <select id="category" class="select" @bind="_model.Category">
+                        @foreach (SensorCategory category in Enum.GetValues<SensorCategory>())
+                        {
+                            <option value="@category">@category.DisplayName()</option>
+                        }
+                    </select>
+                    <span class="field__hint">Reports @PayloadHint(_model.Category).</span>
+                </div>
+
+                <div class="field-group">
+                    <label for="facility">Facility</label>
+                    <input id="facility"
+                           class="input @(ErrorFor("Facility") is null ? null : "input--invalid")"
+                           @bind="_model.Facility"
+                           @bind:event="oninput"
+                           placeholder="Bloubergstrand Farm"
+                           list="facility-options"
+                           autocomplete="off" />
+                    <datalist id="facility-options">
+                        @foreach (string facility in KnownFacilities)
+                        {
+                            <option value="@facility"></option>
+                        }
+                    </datalist>
+                    @if (ErrorFor("Facility") is { } facilityError)
+                    {
+                        <span class="field__error" role="alert">@facilityError</span>
+                    }
+                </div>
+
+                <div class="field-group">
+                    <label for="zone">Zone</label>
+                    <input id="zone"
+                           class="input @(ErrorFor("Zone") is null ? null : "input--invalid")"
+                           @bind="_model.Zone"
+                           @bind:event="oninput"
+                           placeholder="Greenhouse 1"
+                           list="zone-options"
+                           autocomplete="off" />
+                    <datalist id="zone-options">
+                        @foreach (string zone in KnownZones)
+                        {
+                            <option value="@zone"></option>
+                        }
+                    </datalist>
+                    @if (ErrorFor("Zone") is { } zoneError)
+                    {
+                        <span class="field__error" role="alert">@zoneError</span>
+                    }
+                </div>
+
+                <div class="field-group">
+                    <label for="subzone">Sub-zone <span class="field__hint">(optional)</span></label>
+                    <input id="subzone"
+                           class="input @(ErrorFor("SubZone") is null ? null : "input--invalid")"
+                           @bind="_model.SubZone"
+                           @bind:event="oninput"
+                           placeholder="Bay A"
+                           autocomplete="off" />
+                    @if (ErrorFor("SubZone") is { } subError)
+                    {
+                        <span class="field__error" role="alert">@subError</span>
+                    }
+                </div>
+
+                <div class="field-group">
+                    <label for="interval">Reporting interval (ms)</label>
+                    <input id="interval"
+                           type="number"
+                           class="input mono @(ErrorFor("ReportingIntervalMs") is null ? null : "input--invalid")"
+                           @bind="_model.ReportingIntervalMs"
+                           @bind:event="oninput"
+                           min="@SensorRegistrationValidator.MinReportingIntervalMs"
+                           max="@SensorRegistrationValidator.MaxReportingIntervalMs"
+                           step="50" />
+                    @if (ErrorFor("ReportingIntervalMs") is { } intervalError)
+                    {
+                        <span class="field__error" role="alert">@intervalError</span>
+                    }
+                </div>
+
+                <div class="field-group field-group--wide">
+                    <div class="row">
+                        <button type="submit" class="btn btn--primary" disabled="@_busy">
+                            @if (_busy)
+                            {
+                                <span class="spinner" aria-hidden="true"></span>
+                                <span>Registering</span>
+                            }
+                            else
+                            {
+                                <span>Register node</span>
+                            }
+                        </button>
+                        <button type="button" class="btn" @onclick="Reset" disabled="@_busy">Clear</button>
+                        <button type="button" class="btn btn--quiet" @onclick="FillExample" disabled="@_busy">
+                            Fill an example
+                        </button>
+                    </div>
+                </div>
+
+            </div>
+        </EditForm>
+
+        @if (_message is not null)
+        {
+            <div class="message @_messageClass form-message" role="status">
+                <span>@_message</span>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public EventCallback OnRegistered { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<string> KnownFacilities { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<string> KnownZones { get; set; } = [];
+
+    private RegistrationModel _model = new();
+    private IReadOnlyList<FieldError> _errors = [];
+    private bool _busy;
+    private bool _submitted;
+    private string? _message;
+    private string _messageClass = "message--ok";
+
+    // Errors only appear after the first submit, so the form does not complain about
+    // empty fields before anything has been typed.
+    private string? ErrorFor(string field) =>
+        _submitted ? _errors.FirstOrDefault(e => e.Field == field)?.Message : null;
+
+    private async Task SubmitAsync()
+    {
+        _submitted = true;
+        _message = null;
+
+        SensorRegistrationRequest request = _model.ToRequest();
+        _errors = SensorRegistrationValidator.Validate(request, out _);
+
+        if (_errors.Count > 0)
+        {
+            _messageClass = "message--error";
+            _message = _errors.Count == 1
+                ? "One field needs attention."
+                : $"{_errors.Count} fields need attention.";
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            ApiResult<SensorProfileDto> result = await Api.RegisterSensorAsync(request);
+
+            if (result.IsSuccess && result.Value is not null)
+            {
+                _messageClass = "message--ok";
+                _message = $"Registered {result.Value.NodeLabel} in {result.Value.Placement}.";
+                _errors = [];
+                _submitted = false;
+                _model = RegistrationModel.NextAfter(_model);
+
+                await OnRegistered.InvokeAsync();
+            }
+            else
+            {
+                // The server's field errors use the same names, so they land against the
+                // same controls. Entered values stay put so nothing has to be retyped.
+                _errors = result.FieldErrors;
+                _messageClass = "message--error";
+                _message = result.ErrorMessage;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Reset()
+    {
+        _model = new RegistrationModel();
+        _errors = [];
+        _submitted = false;
+        _message = null;
+    }
+
+    private void FillExample()
+    {
+        _model = RegistrationModel.Example();
+        _errors = [];
+        _submitted = false;
+        _message = null;
+    }
+
+    private static string PayloadHint(SensorCategory category) => category switch
+    {
+        SensorCategory.Environmental => "a percentage",
+        SensorCategory.PowerConsumption => "watts",
+        SensorCategory.Actuator => "open or shut",
+        _ => "a value",
+    };
+
+    // A settable mirror of the wire record, which two-way binding needs.
+    private sealed class RegistrationModel
+    {
+        public string MacAddress { get; set; } = string.Empty;
+        public string Facility { get; set; } = string.Empty;
+        public string Zone { get; set; } = string.Empty;
+        public string? SubZone { get; set; }
+        public string NodeLabel { get; set; } = string.Empty;
+        public SensorCategory Category { get; set; } = SensorCategory.Environmental;
+        public int ReportingIntervalMs { get; set; } = 500;
+
+        public SensorRegistrationRequest ToRequest() =>
+            new(MacAddress, Facility, Zone, SubZone, NodeLabel, Category, ReportingIntervalMs);
+
+        public static RegistrationModel Example() => new()
+        {
+            MacAddress = "A4:CF:12:9B:04:7E",
+            Facility = "Bloubergstrand Farm",
+            Zone = "Greenhouse 1",
+            SubZone = "Bay A",
+            NodeLabel = "SOIL-77",
+            Category = SensorCategory.Environmental,
+            ReportingIntervalMs = 500,
+        };
+
+        // Registering a rack of nodes into one zone is the common case, so the placement
+        // is kept and only the identity fields are cleared.
+        public static RegistrationModel NextAfter(RegistrationModel previous) => new()
+        {
+            Facility = previous.Facility,
+            Zone = previous.Zone,
+            SubZone = previous.SubZone,
+            Category = previous.Category,
+            ReportingIntervalMs = previous.ReportingIntervalMs,
+        };
+    }
+}

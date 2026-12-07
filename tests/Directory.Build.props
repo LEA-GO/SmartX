@@ -1,0 +1,19 @@
+<Project>
+
+  <!-- Inherit everything from the repository root, then add test-only settings. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+
+    <!--
+      CA1707 objects to underscores in member names. Test methods here are named
+      Method_Scenario_ExpectedResult, which is the established xUnit convention and
+      is what makes a failing test readable in the runner output without opening the
+      file. The rule is right for production APIs and wrong for test names, so it is
+      suppressed here and nowhere else.
+    -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+
+</Project>

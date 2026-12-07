@@ -1,0 +1,214 @@
+@page "/"
+@attribute [Authorize]
+@implements IDisposable
+@inject SmartXApiClient Api
+@inject FleetState Fleet
+
+<PageTitle>Overview — Smart-X Gateway</PageTitle>
+
+<div class="stack">
+
+    <div class="hero">
+        <div class="page-head__text">
+            <p class="section-label">Overview</p>
+            <h1>IoT mesh gateway: telemetry, commands and routing</h1>
+            <p class="muted lede">
+                Smart-X collects readings from the sensor nodes installed across a site,
+                raises an alert when one drifts out of its normal range, lets an operator
+                send commands back to the devices, and shows the route each node's readings
+                take through the mesh to reach the gateway.
+            </p>
+        </div>
+
+        @* Drawn rather than photographed: it themes with the console and cannot fail to load. *@
+        <svg class="hero__art" viewBox="0 0 420 280" role="img"
+             aria-label="Sensor nodes linked to the gateway across a mesh network">
+            <g class="hero__links">
+                <path d="M72 64 L210 140 M72 64 L120 196" />
+                <path d="M120 196 L210 140 M120 196 L196 244" />
+                <path d="M196 244 L210 140 M324 72 L210 140" />
+                <path d="M352 190 L210 140 M352 190 L196 244" />
+                <path d="M324 72 L352 190 M72 64 L324 72" />
+            </g>
+
+            <g class="hero__nodes">
+                <circle cx="72" cy="64" r="9" />
+                <circle cx="120" cy="196" r="9" />
+                <circle cx="196" cy="244" r="9" class="hero__node--warn" />
+                <circle cx="324" cy="72" r="9" />
+                <circle cx="352" cy="190" r="9" class="hero__node--crit" />
+            </g>
+
+            <g class="hero__gateway">
+                <rect x="176" y="112" width="68" height="56" rx="8" />
+                <path d="M196 132 L224 148 M224 132 L196 148" />
+            </g>
+        </svg>
+    </div>
+
+    @if (_loading)
+    {
+        <div class="summary">
+            @for (int i = 0; i < 4; i++)
+            {
+                <div class="figure skeleton figure--placeholder"></div>
+            }
+        </div>
+    }
+    else if (_health is null)
+    {
+        <div class="message message--error" role="alert">
+            <div>
+                <strong>The gateway API is not responding.</strong>
+                <div>Start it with <code class="mono">dotnet run --project src/SmartX.Api</code>, then reload.</div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="summary">
+            <div class="figure figure--ok">
+                <span class="figure__label">Gateway</span>
+                <span class="figure__value">Online</span>
+            </div>
+            <div class="figure">
+                <span class="figure__label">Registered nodes</span>
+                <span class="figure__value">@RegisteredNodes</span>
+            </div>
+            <div class="figure">
+                <span class="figure__label">Packets received</span>
+                <span class="figure__value">@Format.Count(Packets)</span>
+            </div>
+            <div class="figure">
+                <span class="figure__label">Throughput</span>
+                <span class="figure__value">
+                    @Rate.ToString("N1")<span class="figure__unit">/s</span>
+                </span>
+            </div>
+        </div>
+    }
+
+    @* Shown whatever the API's state, because this is how the application is entered. *@
+    <section class="stack stack--tight" aria-labelledby="pillars-heading">
+        <h2 id="pillars-heading">Architectural pillars</h2>
+
+        <ul class="pillars">
+            <li class="pillar">
+                <span class="pillar__title">Sensor Data Ingestion and Telemetry</span>
+                <span class="pillar__desc">
+                    Watch every node's live readings, register a new node, upload its
+                    configuration and log files, and check the deployment hierarchy.
+                </span>
+                <span class="pillar__foot">
+                    <span class="status status--ok">
+                        <span class="status__dot" aria-hidden="true"></span>
+                        Available
+                    </span>
+                    <a class="btn btn--primary btn--sm" href="ingestion">Open telemetry</a>
+                </span>
+            </li>
+
+            <li class="pillar">
+                <span class="pillar__title">Real-Time Command Stream and History</span>
+                <span class="pillar__desc">
+                    Watch telemetry queue and clear, send manual overrides to a valve or a
+                    whole zone, take the last one back, and see what the gateway expects you
+                    to do next.
+                </span>
+                <span class="pillar__foot">
+                    <span class="status status--ok">
+                        <span class="status__dot" aria-hidden="true"></span>
+                        Available
+                    </span>
+                    <a class="btn btn--primary btn--sm" href="command-stream">Open command stream</a>
+                </span>
+            </li>
+
+            <li class="pillar">
+                <span class="pillar__title">Network Topology and Mesh Routing</span>
+                <span class="pillar__desc">
+                    See the mesh as a site plan, trace the hops a node's readings take back
+                    to the gateway, and read its stored history over any window.
+                </span>
+                <span class="pillar__foot">
+                    <span class="status status--ok">
+                        <span class="status__dot" aria-hidden="true"></span>
+                        Available
+                    </span>
+                    <a class="btn btn--primary btn--sm" href="network-topology">Open topology</a>
+                </span>
+            </li>
+        </ul>
+    </section>
+
+</div>
+
+@code {
+    private GatewayHealth? _health;
+    private bool _loading = true;
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+
+    private long Packets => Fleet.Statistics?.TotalPacketsIngested ?? 0;
+
+    private double Rate => Fleet.Statistics?.PacketsPerSecond ?? 0d;
+
+    // Health answers before the fleet has arrived, so it seeds the count; once the fleet is
+    // loaded it takes over and stays current as nodes are registered or removed.
+    private int RegisteredNodes =>
+        Fleet.IsLoaded ? Fleet.Nodes.Count : _health?.RegisteredNodes ?? 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // These counters come from the shared fleet rather than a fetch of this page's own,
+        // so opening the overview does not pull the whole snapshot a second time, and the
+        // figures keep moving while the page is open.
+        Fleet.Changed += OnFleetChanged;
+
+        await CheckHealthAsync();
+        _loading = false;
+
+        // Re-checked while the page is open, so the gateway coming back clears the error
+        // block instead of leaving it there until someone reloads.
+        _cts = new CancellationTokenSource();
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        _ = PollHealthAsync(_cts.Token);
+    }
+
+    private async Task CheckHealthAsync()
+    {
+        ApiResult<GatewayHealth> health = await Api.GetHealthAsync();
+        _health = health.IsSuccess ? health.Value : null;
+
+        if (_health is not null)
+        {
+            await Fleet.EnsureLoadedAsync();
+        }
+    }
+
+    private async Task PollHealthAsync(CancellationToken token)
+    {
+        try
+        {
+            while (_timer is not null && await _timer.WaitForNextTickAsync(token))
+            {
+                await CheckHealthAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void OnFleetChanged() => _ = InvokeAsync(StateHasChanged);
+
+    // Unsubscribe only; the fleet outlives this page.
+    public void Dispose()
+    {
+        Fleet.Changed -= OnFleetChanged;
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _timer?.Dispose();
+    }
+}

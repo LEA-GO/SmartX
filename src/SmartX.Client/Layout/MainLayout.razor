@@ -1,0 +1,116 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject SmartXApiClient Api
+@inject GatewayAuthenticationStateProvider Auth
+@inject NavigationManager Navigation
+
+<div class="shell">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="topbar">
+        <a class="brand" href="">
+            <span class="brand__mark" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="1.8" stroke-linecap="round">
+                    <circle cx="12" cy="12" r="2.5" />
+                    <circle cx="4.5" cy="6" r="1.6" />
+                    <circle cx="19.5" cy="6" r="1.6" />
+                    <circle cx="4.5" cy="18" r="1.6" />
+                    <circle cx="19.5" cy="18" r="1.6" />
+                    <path d="M6 7 10 10.5M18 7 14 10.5M6 17 10 13.5M18 17 14 13.5" />
+                </svg>
+            </span>
+            <span>
+                <span class="brand__name">Smart-X Gateway</span>
+                <span class="brand__sub">IoT mesh monitoring</span>
+            </span>
+        </a>
+
+        <nav class="topnav" aria-label="Sections">
+            <NavLink href="" Match="NavLinkMatch.All">Overview</NavLink>
+            <NavLink href="ingestion" title="Sensor Data Ingestion and Telemetry">
+                Sensor Data Ingestion
+            </NavLink>
+            <NavLink href="command-stream" title="Real-Time Command Stream and History">
+                Command Stream
+            </NavLink>
+            <NavLink href="network-topology" title="Network Topology and Mesh Routing">
+                Network Topology
+            </NavLink>
+        </nav>
+
+        <div class="topbar__end">
+            <span class="status @(_online ? "status--ok" : "status--crit")">
+                <span class="status__dot" aria-hidden="true"></span>
+                @(_online ? "API online" : "API offline")
+            </span>
+
+            <AuthorizeView>
+                <Authorized>
+                    <span class="operator">
+                        <span class="operator__label">Signed in</span>
+                        <span class="operator__name">@context.User.Identity?.Name</span>
+                    </span>
+                    <button type="button" class="btn btn--sm" @onclick="SignOutAsync">Sign out</button>
+                </Authorized>
+            </AuthorizeView>
+
+            <ThemeToggle />
+        </div>
+    </header>
+
+    <main class="main" id="main">
+        @Body
+    </main>
+
+    <footer class="footer">
+        Smart-X IoT Mesh Ecosystem
+    </footer>
+</div>
+
+@code {
+    private bool _online = true;
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CheckHealthAsync();
+
+        // Re-checked periodically so the header reflects the API going down while the
+        // page stays open, not just its state at load.
+        _cts = new CancellationTokenSource();
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        _ = PollHealthAsync(_cts.Token);
+    }
+
+    private async Task PollHealthAsync(CancellationToken token)
+    {
+        try
+        {
+            while (_timer is not null && await _timer.WaitForNextTickAsync(token))
+            {
+                await CheckHealthAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task CheckHealthAsync() => _online = (await Api.GetHealthAsync()).IsSuccess;
+
+    private async Task SignOutAsync()
+    {
+        await Auth.SignOutAsync();
+        Navigation.NavigateTo("login", replace: true);
+    }
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _timer?.Dispose();
+    }
+}

@@ -1,0 +1,115 @@
+@* Every override sent, newest first. Undo and redo are logged too, as part of the history. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Command stream</h3>
+        <span class="card__hint">
+            @if (Stack is { } stack)
+            {
+                <text>@stack.UndoDepth to undo &middot; @stack.RedoDepth to redo</text>
+            }
+            else
+            {
+                <text>No commands yet</text>
+            }
+        </span>
+
+        <div class="row spacer">
+            <button type="button"
+                    class="btn btn--sm"
+                    disabled="@(Busy || Stack is null || Stack.UndoDepth == 0)"
+                    title="@(Stack?.NextUndoSummary ?? "Nothing to undo")"
+                    @onclick="OnUndo">
+                Undo
+            </button>
+            <button type="button"
+                    class="btn btn--sm"
+                    disabled="@(Busy || Stack is null || Stack.RedoDepth == 0)"
+                    title="@(Stack?.NextRedoSummary ?? "Nothing to redo")"
+                    @onclick="OnRedo">
+                Redo
+            </button>
+        </div>
+    </div>
+
+    <div class="card__body card__body--flush">
+        @if (Entries.Count == 0)
+        {
+            <div class="empty">
+                <strong>No commands sent</strong>
+                <span>Hold a valve open or shut from the list, and it will appear here.</span>
+            </div>
+        }
+        else
+        {
+            <div class="feed" role="log" aria-label="Command stream" aria-live="polite">
+                @foreach (CommandLogEntryDto entry in Entries)
+                {
+                    <article class="feed__item" @key="entry.Id">
+                        <span class="feed__dot"
+                              style="background: @Colour(entry.Origin);"
+                              aria-hidden="true"></span>
+
+                        <div class="feed__body">
+                            <div class="feed__title">
+                                <span>@entry.Summary</span>
+                                <span class="status status--@Class(entry.Origin)">@Label(entry.Origin)</span>
+                            </div>
+                            <div class="feed__meta">
+                                @entry.IssuedBy &middot;
+                                @Format.Plural(entry.AffectedDevices, "device") &middot;
+                                <time datetime="@entry.IssuedUtc.ToString("o")">
+                                    @Format.ExactTime(entry.IssuedUtc) (@Format.Ago(entry.IssuedUtc, ServerTime))
+                                </time>
+                            </div>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    // Newest first.
+    [Parameter, EditorRequired]
+    public IReadOnlyList<CommandLogEntryDto> Entries { get; set; } = [];
+
+    [Parameter]
+    public CommandStackDto? Stack { get; set; }
+
+    [Parameter]
+    public DateTimeOffset ServerTime { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter]
+    public EventCallback OnUndo { get; set; }
+
+    [Parameter]
+    public EventCallback OnRedo { get; set; }
+
+    private static string Label(CommandOrigin origin) => origin switch
+    {
+        CommandOrigin.Suggestion => "Suggested",
+        CommandOrigin.Undo => "Undone",
+        CommandOrigin.Redo => "Redone",
+        _ => "Manual",
+    };
+
+    private static string Class(CommandOrigin origin) => origin switch
+    {
+        CommandOrigin.Suggestion => "info",
+        CommandOrigin.Undo => "warn",
+        CommandOrigin.Redo => "info",
+        _ => "ok",
+    };
+
+    private static string Colour(CommandOrigin origin) => origin switch
+    {
+        CommandOrigin.Suggestion => "var(--accent)",
+        CommandOrigin.Undo => "var(--alarm-abnormal)",
+        _ => "var(--ink-2)",
+    };
+}

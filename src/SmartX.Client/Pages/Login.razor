@@ -1,0 +1,211 @@
+@page "/login"
+@layout SignInLayout
+@inject GatewayAuthenticationStateProvider Auth
+@inject SmartXApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>Sign in — Smart-X Gateway</PageTitle>
+
+<div class="signin-split">
+
+    <div class="signin-brand">
+        <div class="signin-brand__head">
+            <span class="signin-brand__mark" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="1.8" stroke-linecap="round">
+                    <circle cx="12" cy="12" r="2.5" />
+                    <circle cx="4.5" cy="6" r="1.6" />
+                    <circle cx="19.5" cy="6" r="1.6" />
+                    <circle cx="4.5" cy="18" r="1.6" />
+                    <circle cx="19.5" cy="18" r="1.6" />
+                    <path d="M6 7 10 10.5M18 7 14 10.5M6 17 10 13.5M18 17 14 13.5" />
+                </svg>
+            </span>
+            <div>
+                <p class="signin-brand__name">Smart-X Gateway</p>
+                <p class="signin-brand__tag">IoT mesh monitoring and control</p>
+            </div>
+        </div>
+
+        <p class="signin-brand__lede">
+            Telemetry from every node on the mesh, the faults it raises, and the commands
+            sent back to it.
+        </p>
+
+        <svg class="signin-brand__art" viewBox="0 0 420 240" role="img"
+             aria-label="Sensor nodes linked to the gateway across a mesh network">
+            <g class="hero__links">
+                <path d="M70 52 L210 126 M70 52 L118 182" />
+                <path d="M118 182 L210 126 M118 182 L198 216" />
+                <path d="M198 216 L210 126 M322 60 L210 126" />
+                <path d="M350 174 L210 126 M350 174 L198 216" />
+                <path d="M322 60 L350 174 M70 52 L322 60" />
+            </g>
+            <g class="hero__nodes">
+                <circle cx="70" cy="52" r="8" />
+                <circle cx="118" cy="182" r="8" />
+                <circle cx="198" cy="216" r="8" class="hero__node--warn" />
+                <circle cx="322" cy="60" r="8" />
+                <circle cx="350" cy="174" r="8" class="hero__node--crit" />
+            </g>
+            <g class="hero__gateway">
+                <rect x="178" y="100" width="64" height="52" rx="8" />
+                <path d="M197 118 L223 134 M223 118 L197 134" />
+            </g>
+        </svg>
+    </div>
+
+<div class="signin">
+    <p class="section-label">Operator console</p>
+    <h1>Sign in</h1>
+
+    @* novalidate leaves the checks to SignInValidator instead of the browser's own pop-ups. *@
+    <EditForm Model="_model" OnValidSubmit="SubmitAsync" FormName="signin" class="signin__form" novalidate>
+        <div class="field-group">
+            <label for="email">Email address</label>
+            <input id="email"
+                   type="email"
+                   class="input @(ErrorFor(nameof(SignInRequest.Email)) is null ? null : "input--invalid")"
+                   @bind="_model.Email"
+                   @bind:event="oninput"
+                   autocomplete="username"
+                   spellcheck="false"
+                   disabled="@_busy" />
+            @if (ErrorFor(nameof(SignInRequest.Email)) is { } emailError)
+            {
+                <span class="field__error" role="alert">@emailError</span>
+            }
+        </div>
+
+        <div class="field-group">
+            <label for="password">Password</label>
+            <div class="password">
+                <input id="password"
+                       type="@(_revealed ? "text" : "password")"
+                       class="input password__input @(ErrorFor(nameof(SignInRequest.Password)) is null ? null : "input--invalid")"
+                       @bind="_model.Password"
+                       @bind:event="oninput"
+                       autocomplete="current-password"
+                       disabled="@_busy" />
+                <button type="button"
+                        class="password__reveal"
+                        @onclick="() => _revealed = !_revealed"
+                        aria-pressed="@_revealed.ToString().ToLowerInvariant()"
+                        aria-controls="password"
+                        aria-label="@(_revealed ? "Hide the password" : "Show the password")"
+                        disabled="@_busy">
+                    @(_revealed ? "Hide" : "Show")
+                </button>
+            </div>
+            @if (ErrorFor(nameof(SignInRequest.Password)) is { } passwordError)
+            {
+                <span class="field__error" role="alert">@passwordError</span>
+            }
+        </div>
+
+        <button type="submit" class="btn btn--primary signin__submit" disabled="@_busy">
+            @if (_busy)
+            {
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Signing in</span>
+            }
+            else
+            {
+                <span>Sign in</span>
+            }
+        </button>
+    </EditForm>
+
+    @if (_message is not null)
+    {
+        <div class="message message--error signin__message" role="alert">
+            <span>@_message</span>
+        </div>
+    }
+
+    <p class="signin__note">Operator accounts are held in Firebase Authentication.</p>
+</div>
+
+</div>
+
+@code {
+    [Parameter]
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrl { get; set; }
+
+    private readonly SignInModel _model = new();
+
+    private IReadOnlyList<FieldError> _errors = [];
+    private bool _busy;
+    private bool _submitted;
+    private bool _revealed;
+    private string? _message;
+
+    // Errors only appear after the first submit, so the form does not complain about
+    // fields nobody has filled in yet.
+    private string? ErrorFor(string field) =>
+        _submitted ? _errors.FirstOrDefault(e => e.Field == field)?.Message : null;
+
+    private async Task SubmitAsync()
+    {
+        _submitted = true;
+        _message = null;
+
+        SignInRequest request = _model.ToRequest();
+        _errors = SignInValidator.Validate(request);
+
+        if (_errors.Count > 0)
+        {
+            _message = "Check the fields marked below.";
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            ApiResult<OperatorProfileDto> result = await Auth.SignInAsync(request);
+
+            if (result.IsSuccess)
+            {
+                Navigation.NavigateTo(ReturnTarget(), replace: true);
+                return;
+            }
+
+            // Shown as it arrived: the server never says which half was wrong. The
+            // address stays so it does not have to be retyped.
+            _errors = result.FieldErrors;
+            _message = result.ErrorMessage;
+            _model.Password = string.Empty;
+            _revealed = false;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // Only a path within the console is accepted, so a crafted link cannot use this page to
+    // bounce someone to another site.
+    private string ReturnTarget()
+    {
+        if (string.IsNullOrWhiteSpace(ReturnUrl)
+            || ReturnUrl.StartsWith("//", StringComparison.Ordinal)
+            || ReturnUrl.Contains("://", StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        return ReturnUrl.TrimStart('/');
+    }
+
+    // A settable mirror of the wire record, which two-way binding needs.
+    private sealed class SignInModel
+    {
+        public string Email { get; set; } = string.Empty;
+
+        public string Password { get; set; } = string.Empty;
+
+        public SignInRequest ToRequest() => new(Email, Password);
+    }
+}

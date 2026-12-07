@@ -1,0 +1,160 @@
+@inject SmartXApiClient Api
+
+@* Uploads a .txt device list. The gateway reports each line, so a bad row is visible. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Import a device list</h3>
+        <span class="card__hint">
+            @if (_result is { } done)
+            {
+                <text>@done.Registered registered &middot; @done.AlreadyRegistered already known &middot; @done.Rejected rejected</text>
+            }
+            else
+            {
+                <text>One device per line, as a .txt file</text>
+            }
+        </span>
+    </div>
+
+    <div class="card__body stack stack--tight">
+        <p class="muted">
+            Each line is <code>MAC, label, category, facility, zone</code>, with an optional
+            sub-zone and reporting interval after it. Blank lines and lines starting with
+            <code>#</code> are skipped. Every line is checked by the same validator the
+            registration form uses.
+        </p>
+
+        <pre class="code-sample"><code>A4:CF:12:9B:04:31, SOIL-31, Environmental, Bloubergstrand Farm, Greenhouse 3
+A4:CF:12:9B:04:32, MTR-32, PowerConsumption, Bloubergstrand Farm, Substation B, Rack 1, 500
+A4:CF:12:9B:04:33, VALVE-33, Actuator, Bloubergstrand Farm, Greenhouse 3</code></pre>
+
+        <div class="row">
+            <label class="btn btn--primary" for="device-list">
+                Choose a .txt file
+            </label>
+            <InputFile id="device-list" OnChange="ImportAsync" accept=".txt,text/plain" class="visually-hidden" />
+
+            @if (_busy)
+            {
+                <span class="spinner" aria-hidden="true"></span>
+                <span class="muted">Reading the file</span>
+            }
+            else if (_fileName is { Length: > 0 })
+            {
+                <span class="muted">@_fileName</span>
+            }
+        </div>
+
+        @if (_error is { Length: > 0 })
+        {
+            <div class="message message--bad" role="alert">@_error</div>
+        }
+
+        @if (_result is { Lines.Count: > 0 } result)
+        {
+            <div class="message @(result.Rejected > 0 ? "message--warn" : "message--ok")" role="status">
+                @Format.Plural(result.Registered, "device") registered.
+                @if (result.AlreadyRegistered > 0)
+                {
+                    <text>@result.AlreadyRegistered were already on the fleet.</text>
+                }
+                @if (result.Rejected > 0)
+                {
+                    <text>@Format.Plural(result.Rejected, "line") could not be read.</text>
+                }
+            </div>
+
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Line</th>
+                            <th scope="col">Result</th>
+                            <th scope="col">Detail</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (ImportedDeviceDto line in result.Lines)
+                        {
+                            <tr @key="line.Line">
+                                <td>@line.Line</td>
+                                <td>
+                                    <span class="status status--@StatusClass(line.Status)">
+                                        <span class="status__dot" aria-hidden="true"></span>
+                                        @line.Status
+                                    </span>
+                                </td>
+                                <td>@line.Detail</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    // The fleet reloads after an import so the new nodes appear without a refresh.
+    [Parameter]
+    public EventCallback OnImported { get; set; }
+
+    private const long MaxBytes = 512 * 1024;
+
+    private DeviceImportResponse? _result;
+    private string? _error;
+    private string? _fileName;
+    private bool _busy;
+
+    private static string StatusClass(string status) => status switch
+    {
+        "registered" => "ok",
+        "duplicate" => "warn",
+        _ => "crit",
+    };
+
+    private async Task ImportAsync(InputFileChangeEventArgs e)
+    {
+        _busy = true;
+        _error = null;
+        _result = null;
+        _fileName = e.File.Name;
+
+        try
+        {
+            if (e.File.Size > MaxBytes)
+            {
+                _error = "That file is larger than 512 KB. A device list should be a short text file.";
+                return;
+            }
+
+            using var reader = new StreamReader(e.File.OpenReadStream(MaxBytes));
+            string text = await reader.ReadToEndAsync();
+
+            ApiResult<DeviceImportResponse> result = await Api.ImportDevicesAsync(text);
+
+            if (result is { IsSuccess: true, Value: { } imported })
+            {
+                _result = imported;
+
+                if (imported.Registered > 0)
+                {
+                    await OnImported.InvokeAsync();
+                }
+            }
+            else
+            {
+                _error = result.Error?.Title ?? "The import failed.";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            _error = "That file could not be read.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

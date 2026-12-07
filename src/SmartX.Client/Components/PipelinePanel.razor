@@ -1,0 +1,113 @@
+@inject SmartXApiClient Api
+
+@* The jagged staging buffer, compared with what a rectangular array would need. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Batch staging</h3>
+        <span class="card__hint">Readings waiting to be moved on</span>
+    </div>
+
+    <div class="card__body stack stack--tight">
+        <p class="muted">
+            Readings are held here as they arrive, in the batches the nodes sent them in, in a
+            jagged array: one row per batch, each only as long as its batch. Moving them on
+            copies every row into one <span class="mono">List&lt;T&gt;</span> created at the
+            size it needs.
+        </p>
+
+        @if (Statistics is { } stats)
+        {
+            <div class="summary summary--inset">
+                <div class="figure">
+                    <span class="figure__label">Batches waiting</span>
+                    <span class="figure__value">@stats.StagedBatches</span>
+                </div>
+                <div class="figure">
+                    <span class="figure__label">Readings waiting</span>
+                    <span class="figure__value">@stats.JaggedSlots</span>
+                </div>
+                <div class="figure">
+                    <span class="figure__label">Rectangular would need</span>
+                    <span class="figure__value">@stats.RectangularSlots</span>
+                </div>
+                <div class="figure figure--ok">
+                    <span class="figure__label">Saved by the jagged layout</span>
+                    <span class="figure__value">
+                        @stats.JaggedSavingPercent.ToString("N0")<span class="figure__unit">%</span>
+                    </span>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="empty">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Waiting for the first reading</span>
+            </div>
+        }
+
+        <div class="row">
+            <button type="button" class="btn btn--primary" @onclick="FlushAsync" disabled="@_busy">
+                @if (_busy)
+                {
+                    <span class="spinner" aria-hidden="true"></span>
+                    <span>Moving</span>
+                }
+                else
+                {
+                    <span>Move staged readings on</span>
+                }
+            </button>
+        </div>
+
+        @if (_flush is not null)
+        {
+            <div class="message message--ok" role="status">
+                <span>@FlushSummary(_flush)</span>
+            </div>
+        }
+
+        @if (_error is not null)
+        {
+            <div class="message message--error" role="alert">@_error</div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public GatewayStatistics? Statistics { get; set; }
+
+    private StagingFlushDto? _flush;
+    private bool _busy;
+    private string? _error;
+
+    private static string FlushSummary(StagingFlushDto flush) => flush.ExactlySized
+        ? $"{Format.Plural(flush.Transferred, "reading")} moved into one list sized to exactly {flush.ListCapacity}, so it never had to grow."
+        : $"{Format.Plural(flush.Transferred, "reading")} moved into one list with room for {flush.ListCapacity}.";
+
+    private async Task FlushAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            ApiResult<StagingFlushDto> result = await Api.FlushStagedAsync();
+
+            if (result.IsSuccess)
+            {
+                _flush = result.Value;
+            }
+            else
+            {
+                _error = result.ErrorMessage;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

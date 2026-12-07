@@ -1,0 +1,87 @@
+@* Alerts are only added when a node changes state, not once per packet. *@
+
+<div class="card">
+    <div class="card__head">
+        <h3 class="card__title">Alerts</h3>
+        <span class="card__hint">
+            @(Alerts.Count == 0 ? "No changes recorded" : $"{Alerts.Count} recent")
+        </span>
+
+        @if (Alerts.Any(a => a.Acknowledged))
+        {
+            <button type="button" class="btn btn--quiet btn--sm spacer" @onclick="OnClearAcknowledged">
+                Clear acknowledged
+            </button>
+        }
+    </div>
+
+    <div class="card__body card__body--flush">
+        @if (Alerts.Count == 0)
+        {
+            <div class="empty">
+                <strong>Nothing to report</strong>
+                <span>Every node is inside its normal range.</span>
+            </div>
+        }
+        else
+        {
+            <div class="feed" role="log" aria-label="Node alerts" aria-live="polite">
+                @foreach (AlertEntry alert in Alerts)
+                {
+                    <article class="feed__item @(alert.Acknowledged ? "feed__item--read" : null)" @key="alert.Id">
+                        <span class="feed__dot"
+                              style="background: @Format.StateColour(alert.Health);"
+                              aria-hidden="true"></span>
+
+                        <div class="feed__body">
+                            <div class="feed__title">
+                                <span>@alert.NodeLabel</span>
+                                <span class="status status--@Format.StateClass(alert.Health)">
+                                    @Format.StateLabel(alert.Health)
+                                </span>
+                            </div>
+                            <div class="feed__message">@alert.Message</div>
+                            <div class="feed__meta">
+                                @alert.Placement &middot;
+                                <span class="mono">@alert.MacAddress</span> &middot;
+                                <time datetime="@alert.RaisedUtc.ToString("o")"
+                                      title="@alert.RaisedUtc.ToLocalTime().ToString("g")">
+                                    @Format.ExactTime(alert.RaisedUtc) (@Format.Ago(alert.RaisedUtc, ServerTime))
+                                </time>
+                            </div>
+                        </div>
+
+                        @if (!alert.Acknowledged)
+                        {
+                            <button type="button"
+                                    class="btn btn--sm"
+                                    @onclick="() => OnAcknowledge.InvokeAsync(alert.Id)"
+                                    aria-label="@($"Acknowledge the {alert.NodeLabel} alert")">
+                                Acknowledge
+                            </button>
+                        }
+                        else
+                        {
+                            <span class="feed__meta">Acknowledged</span>
+                        }
+                    </article>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    // Newest first.
+    [Parameter, EditorRequired]
+    public IReadOnlyList<AlertEntry> Alerts { get; set; } = [];
+
+    [Parameter]
+    public DateTimeOffset ServerTime { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid> OnAcknowledge { get; set; }
+
+    [Parameter]
+    public EventCallback OnClearAcknowledged { get; set; }
+}

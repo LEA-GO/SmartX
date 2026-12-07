@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Smart-X Gateway</title>
+    <meta name="description" content="Smart-X IoT mesh ingestion and validation gateway." />
+    <meta name="color-scheme" content="light dark" />
+    <base href="/" />
+
+    <link rel="preload" id="webassembly" />
+
+    <!--
+      IBM Plex Sans Condensed for the interface and IBM Plex Mono for readings. The
+      condensed face fits more of the fleet across the screen, and the monospace face has
+      tabular figures so a changing value does not shift the text beside it.
+
+      Loaded with display=swap and a full system fallback in app.css, so the console is
+      readable immediately and still usable if the demo machine is offline.
+    -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;500;600&display=swap" />
+
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <script type="importmap"></script>
+
+    <script>
+        // Applied before the first paint so the page does not flash the wrong theme
+        // while WebAssembly is still downloading.
+        (function () {
+            try {
+                var stored = localStorage.getItem("smartx-theme");
+                var system = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+                document.documentElement.setAttribute("data-theme", stored || system);
+            } catch (e) {
+                document.documentElement.setAttribute("data-theme", "light");
+            }
+        })();
+    </script>
+</head>
+
+<body>
+    <div id="app">
+        <div class="boot">
+            <div class="spinner" role="status" aria-label="Loading"></div>
+            <div>Loading Smart-X Gateway</div>
+        </div>
+    </div>
+
+    <div id="blazor-error-ui">
+        Something went wrong.
+        <a href="." class="reload">Reload</a>
+        <span class="dismiss">&times;</span>
+    </div>
+
+    <script>
+        window.smartx = {
+            setTheme: function (theme) {
+                document.documentElement.setAttribute("data-theme", theme);
+                try { localStorage.setItem("smartx-theme", theme); } catch (e) { }
+            },
+            getTheme: function () {
+                return document.documentElement.getAttribute("data-theme") || "light";
+            }
+        };
+    </script>
+
+    <script src="_framework/blazor.webassembly.js"></script>
+</body>
+
+</html>

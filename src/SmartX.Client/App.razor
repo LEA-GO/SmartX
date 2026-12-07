@@ -1,0 +1,36 @@
+@inject AuthenticationStateProvider AuthState
+
+@* The session is checked before the router renders, so the first frame shows the right page. *@
+
+@if (_resolved)
+{
+    <CascadingAuthenticationState>
+        <Router AppAssembly="@typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+            <Found Context="routeData">
+                <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
+                    <NotAuthorized>
+                        <RedirectToLogin />
+                    </NotAuthorized>
+                </AuthorizeRouteView>
+                <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+            </Found>
+        </Router>
+    </CascadingAuthenticationState>
+}
+else
+{
+    <div class="boot">
+        <div class="spinner" role="status" aria-label="Loading"></div>
+        <div>Loading Smart-X Gateway</div>
+    </div>
+}
+
+@code {
+    private bool _resolved;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await AuthState.GetAuthenticationStateAsync();
+        _resolved = true;
+    }
+}

@@ -1,0 +1,446 @@
+@page "/ingestion"
+@attribute [Authorize]
+@implements IDisposable
+@inject SmartXApiClient Api
+@inject FleetState Fleet
+
+<PageTitle>Sensor data ingestion — Smart-X Gateway</PageTitle>
+
+<div class="page-head">
+    <div class="page-head__text">
+        <p class="section-label">Pillar 01</p>
+        <h1>Sensor Data Ingestion and Telemetry</h1>
+        <p class="muted lede">
+            Live readings from every node, each judged against that node's own normal range,
+            plus registration, attachments and the deployment hierarchy.
+        </p>
+    </div>
+
+    <div class="row">
+        <span class="status status--@FeedClass">
+            <span class="status__dot" aria-hidden="true"></span>
+            @FeedLabel
+        </span>
+    </div>
+</div>
+
+<nav class="tabs" role="tablist" aria-label="Telemetry sections" @onkeydown="OnTabKeyAsync">
+    @foreach ((Section section, string label) in Sections)
+    {
+        <button type="button"
+                class="tab"
+                role="tab"
+                id="@($"tab-{section}")"
+                aria-selected="@(_section == section ? "true" : "false")"
+                aria-controls="@($"panel-{section}")"
+                tabindex="@(_section == section ? 0 : -1)"
+                @ref="_tabButtons[section]"
+                @onclick="() => SelectSectionAsync(section)">
+            @label
+        </button>
+    }
+</nav>
+
+@if (PageError is not null)
+{
+    <div class="message message--error page-message" role="alert">
+        <div>
+            <strong>@PageError</strong>
+            <div>Start the API with <code class="mono">dotnet run --project src/SmartX.Api</code>.</div>
+        </div>
+    </div>
+}
+
+<div role="tabpanel" id="@($"panel-{_section}")" aria-labelledby="@($"tab-{_section}")" class="stack">
+
+    @switch (_section)
+    {
+        case Section.Fleet:
+            @if (Fleet.Statistics is null)
+            {
+                <div class="summary">
+                    @for (int i = 0; i < 6; i++)
+                    {
+                        <div class="figure skeleton figure--placeholder"></div>
+                    }
+                </div>
+                <div class="node-grid">
+                    @for (int i = 0; i < 10; i++)
+                    {
+                        <div class="skeleton skeleton-card"></div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="summary">
+                    <div class="figure">
+                        <span class="figure__label">Nodes</span>
+                        <span class="figure__value">@Fleet.Statistics.RegisteredNodes</span>
+                    </div>
+                    <div class="figure figure--ok">
+                        <span class="figure__label">Normal</span>
+                        <span class="figure__value">@Fleet.Statistics.HealthyNodes</span>
+                    </div>
+                    <div class="figure @(Fleet.Statistics.AnomalousNodes > 0 ? "figure--crit" : "")">
+                        <span class="figure__label">Abnormal</span>
+                        <span class="figure__value">@Fleet.Statistics.AnomalousNodes</span>
+                    </div>
+                    <div class="figure @(Fleet.Statistics.DisconnectedNodes > 0 ? "figure--off" : "")">
+                        <span class="figure__label">Offline</span>
+                        <span class="figure__value">@Fleet.Statistics.DisconnectedNodes</span>
+                    </div>
+                    <div class="figure">
+                        <span class="figure__label">
+                            Total draw
+                            <span class="visually-hidden">across @Fleet.Statistics.PowerMeterCount meters</span>
+                        </span>
+                        <span class="figure__value">
+                            @Format.Count((long)Fleet.Statistics.TotalPowerWatts)<span class="figure__unit">W</span>
+                        </span>
+                    </div>
+                    <div class="figure">
+                        <span class="figure__label">Packets received</span>
+                        <span class="figure__value">@Format.Count(Fleet.Statistics.TotalPacketsIngested)</span>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card__head">
+                        <h3 class="card__title">Nodes</h3>
+                        <span class="card__hint">Select a node for its diagnostics</span>
+                        <div class="row spacer">
+                            <label class="visually-hidden" for="zone-filter">Filter by zone</label>
+                            <select id="zone-filter" class="select select--inline" @bind="_zoneFilter">
+                                <option value="">All zones</option>
+                                @foreach (string zone in Fleet.Nodes.Values.Select(n => n.Zone).Distinct().Order())
+                                {
+                                    <option value="@zone">@zone</option>
+                                }
+                            </select>
+
+                            <label class="visually-hidden" for="node-order">Sort nodes</label>
+                            <select id="node-order" class="select select--inline" @bind="_order">
+                                <option value="@NodeOrder.Location">Sort by zone</option>
+                                <option value="@NodeOrder.Deviation">Sort by deviation</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="card__body">
+                        @if (VisibleNodes.Count == 0)
+                        {
+                            <div class="empty">
+                                <strong>No nodes to show</strong>
+                                <span>Register a node, or clear the zone filter.</span>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="node-grid">
+                                @foreach (NodeView node in VisibleNodes)
+                                {
+                                    <NodeTile Node="node"
+                                              ServerTime="Fleet.ServerTimeUtc"
+                                              IsSelected="@(_selectedMac == node.MacAddress)"
+                                              OnSelect="ToggleSelection"
+                                              @key="node.MacAddress" />
+                                }
+                            </div>
+                        }
+
+                        @if (SelectedNode is { } selected)
+                        {
+                            <NodeDetail Node="selected"
+                                        ServerTime="Fleet.ServerTimeUtc"
+                                        OnClose="() => _selectedMac = null" />
+                        }
+                    </div>
+                </div>
+
+                <div class="split split--top">
+                    <AlertFeed Alerts="Fleet.Alerts"
+                               ServerTime="Fleet.ServerTimeUtc"
+                               OnAcknowledge="AcknowledgeAsync"
+                               OnClearAcknowledged="ClearAcknowledgedAsync" />
+
+                    <ZoneHeatmap Zones="Fleet.Zones" Grid="Fleet.ActivityGrid" />
+                </div>
+            }
+            break;
+
+        case Section.Register:
+            @* Both ways of adding a node side by side, with the full width left for the
+               list of what is registered, which had been squeezed into half the page. *@
+            <div class="split split--top">
+                <SensorRegistrationForm OnRegistered="Fleet.ReloadAsync"
+                                        KnownFacilities="KnownFacilities"
+                                        KnownZones="KnownZones" />
+
+                <DeviceImportPanel OnImported="Fleet.ReloadAsync" />
+            </div>
+
+            <div class="card">
+                <div class="card__head">
+                    <h3 class="card__title">Registered nodes</h3>
+                    <span class="card__hint">@Fleet.Profiles.Count total</span>
+                </div>
+                <div class="card__body card__body--flush">
+                    @if (Fleet.Profiles.Count == 0)
+                    {
+                        <div class="empty">
+                            <strong>No nodes registered</strong>
+                            <span>Use the form to add one.</span>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="table-wrap">
+                            <table class="table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Node</th>
+                                        <th scope="col">Address</th>
+                                        <th scope="col">Category</th>
+                                        <th scope="col">Location</th>
+                                        <th scope="col"><span class="visually-hidden">Actions</span></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (SensorProfileDto profile in Fleet.Profiles)
+                                    {
+                                        <tr @key="profile.MacAddress">
+                                            <td class="nowrap">
+                                                <div class="table__strong">@profile.NodeLabel</div>
+                                                @if (profile.IsSimulated)
+                                                {
+                                                    <div class="feed__meta">simulated</div>
+                                                }
+                                            </td>
+                                            <td class="mono nowrap">@profile.MacAddress</td>
+                                            <td class="nowrap">@profile.CategoryName</td>
+                                            <td class="muted">@profile.Placement</td>
+                                            <td class="table__actions">
+                                                <button type="button" class="btn btn--sm btn--danger"
+                                                        aria-label="@($"Remove {profile.NodeLabel}")"
+                                                        @onclick="() => DeleteAsync(profile.MacAddress)">
+                                                    Remove
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+            </div>
+            break;
+
+        case Section.Attachments:
+            <AttachmentPanel Profiles="Fleet.Profiles" OnUploaded="Fleet.ReloadAsync" />
+            break;
+
+        case Section.Topology:
+            <TopologyPanel />
+            break;
+
+        case Section.Pipeline:
+            <PipelinePanel Statistics="Fleet.Statistics" />
+            break;
+    }
+</div>
+
+@code {
+    private enum Section
+    {
+        Fleet,
+        Register,
+        Attachments,
+        Topology,
+        Pipeline,
+    }
+
+    // How the node grid is ordered.
+    private enum NodeOrder
+    {
+        Location,
+        Deviation,
+    }
+
+    private static readonly (Section Section, string Label)[] Sections =
+    [
+        (Section.Fleet, "Live nodes"),
+        (Section.Register, "Register"),
+        (Section.Attachments, "Attachments"),
+        (Section.Topology, "Hierarchy"),
+        (Section.Pipeline, "Staging"),
+    ];
+
+    private readonly Dictionary<Section, ElementReference> _tabButtons = [];
+
+    private Section _section = Section.Fleet;
+    private string _zoneFilter = string.Empty;
+    private NodeOrder _order = NodeOrder.Location;
+    private string? _selectedMac;
+
+    // A failure from this page's own actions, such as removing a node.
+    private string? _error;
+
+    // Whatever went wrong most recently, from this page or from the fleet itself.
+    private string? PageError => _error ?? Fleet.Error;
+
+    private string FeedClass => Fleet.ConnectionState switch
+    {
+        ConnectionState.Live => "ok",
+        ConnectionState.Connecting => "warn",
+        _ => "off",
+    };
+
+    private string FeedLabel => Fleet.ConnectionState switch
+    {
+        ConnectionState.Live => $"Live · {Fleet.Statistics?.PacketsPerSecond.ToString("N1") ?? "0"} packets/s",
+        ConnectionState.Connecting => "Reconnecting",
+        _ => "Not receiving updates",
+    };
+
+    private List<NodeView> VisibleNodes
+    {
+        get
+        {
+            IEnumerable<NodeView> filtered = Fleet.Nodes.Values
+                .Where(n => string.IsNullOrEmpty(_zoneFilter) || n.Zone == _zoneFilter);
+
+            // Only abnormal nodes are ranked by how far they are from their own baseline.
+            // A normal node's score moves with ordinary noise, so ranking those as well
+            // would reshuffle the whole grid on every push.
+            IOrderedEnumerable<NodeView> ordered = _order == NodeOrder.Deviation
+                ? filtered
+                    .OrderBy(n => AttentionRank(n.Health))
+                    .ThenByDescending(n => n.Health is NodeHealth.Anomalous or NodeHealth.Elevated ? Math.Abs(n.ZScore) : 0d)
+                    .ThenBy(n => n.Zone, StringComparer.OrdinalIgnoreCase)
+                : filtered.OrderBy(n => n.Zone, StringComparer.OrdinalIgnoreCase);
+
+            return [.. ordered.ThenBy(n => n.NodeLabel, StringComparer.OrdinalIgnoreCase)];
+        }
+    }
+
+    // Critical first, then warning, then offline, then everything reading normally.
+    private static int AttentionRank(NodeHealth health) => health switch
+    {
+        NodeHealth.Anomalous => 0,
+        NodeHealth.Elevated => 1,
+        NodeHealth.Disconnected => 2,
+        _ => 3,
+    };
+
+    private NodeView? SelectedNode =>
+        _selectedMac is not null && Fleet.Nodes.TryGetValue(_selectedMac, out NodeView? node) ? node : null;
+
+    private IReadOnlyList<string> KnownFacilities => [.. Fleet.Profiles.Select(p => p.Facility).Distinct().Order()];
+
+    private IReadOnlyList<string> KnownZones => [.. Fleet.Profiles.Select(p => p.Zone).Distinct().Order()];
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The fleet is held for the life of the application rather than by this page, so
+        // leaving and coming back shows it as it stands instead of refetching and redrawing
+        // from nothing. The reading window behind each sparkline keeps filling while the
+        // command stream is open, too.
+        Fleet.Changed += OnFleetChanged;
+
+        await Fleet.EnsureLoadedAsync();
+    }
+
+    private void OnFleetChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void ToggleSelection(string macAddress) =>
+        _selectedMac = _selectedMac == macAddress ? null : macAddress;
+
+    private async Task SelectSectionAsync(Section section)
+    {
+        _section = section;
+
+        if (section is Section.Register or Section.Attachments)
+        {
+            await Fleet.ReloadProfilesAsync();
+        }
+    }
+
+    // Arrow keys move between tabs, as the ARIA tabs pattern expects.
+    private async Task OnTabKeyAsync(KeyboardEventArgs e)
+    {
+        int current = Array.FindIndex(Sections, s => s.Section == _section);
+
+        if (current < 0)
+        {
+            return;
+        }
+
+        int next = e.Key switch
+        {
+            "ArrowRight" or "ArrowDown" => (current + 1) % Sections.Length,
+            "ArrowLeft" or "ArrowUp" => (current - 1 + Sections.Length) % Sections.Length,
+            "Home" => 0,
+            "End" => Sections.Length - 1,
+            _ => current,
+        };
+
+        if (next == current)
+        {
+            return;
+        }
+
+        await SelectSectionAsync(Sections[next].Section);
+        StateHasChanged();
+
+        if (_tabButtons.TryGetValue(_section, out ElementReference button))
+        {
+            await button.FocusAsync();
+        }
+    }
+
+    private async Task AcknowledgeAsync(Guid id)
+    {
+        if (await Api.AcknowledgeAlertAsync(id))
+        {
+            Fleet.MarkAcknowledged(id);
+        }
+    }
+
+    private async Task ClearAcknowledgedAsync()
+    {
+        if (await Api.ClearAcknowledgedAlertsAsync())
+        {
+            Fleet.DropAcknowledged();
+        }
+    }
+
+    private async Task DeleteAsync(string mac)
+    {
+        ApiResult<bool> result = await Api.DeleteSensorAsync(mac);
+
+        if (result.IsSuccess)
+        {
+            if (_selectedMac == mac)
+            {
+                _selectedMac = null;
+            }
+
+            _error = null;
+            await Fleet.ReloadAsync();
+        }
+        else
+        {
+            _error = result.ErrorMessage;
+        }
+    }
+
+    public void Dispose()
+    {
+        // Unsubscribe only. The fleet and the live connection belong to the application and
+        // outlive this page, so disposing them here would leave the console with a
+        // connection it could never restart.
+        Fleet.Changed -= OnFleetChanged;
+    }
+}

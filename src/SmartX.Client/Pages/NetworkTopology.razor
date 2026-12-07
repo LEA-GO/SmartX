@@ -1,0 +1,427 @@
+@page "/network-topology"
+@attribute [Authorize]
+@implements IDisposable
+@inject SmartXApiClient Api
+
+<PageTitle>Network topology — Smart-X Gateway</PageTitle>
+
+<div class="page-head">
+    <div class="page-head__text">
+        <p class="section-label">Pillar 03</p>
+        <h1>Network Topology and Mesh Routing</h1>
+        <p class="muted lede">
+            Every node and the links it can hold, with the cheapest set of hops its readings
+            take back to the gateway.
+        </p>
+    </div>
+
+    <div class="row">
+        <span class="status status--@(_mesh is null ? "off" : "ok")">
+            <span class="status__dot" aria-hidden="true"></span>
+            @(_mesh is null ? "No plan yet" : $"{_mesh.RangeMetres:N0} m radio range")
+        </span>
+    </div>
+</div>
+
+@if (_error is not null)
+{
+    <div class="message message--error page-message" role="alert">
+        <div>
+            <strong>@_error</strong>
+            <div>Start the API with <code class="mono">dotnet run --project src/SmartX.Api</code>.</div>
+        </div>
+    </div>
+}
+
+<div class="stack">
+    @if (_mesh is null)
+    {
+        <div class="summary">
+            @for (int i = 0; i < 5; i++)
+            {
+                <div class="figure skeleton figure--placeholder"></div>
+            }
+        </div>
+        <div class="card">
+            <div class="card__body">
+                <div class="empty">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <span>Working out who can hear whom</span>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="summary">
+            <div class="figure">
+                <span class="figure__label">Nodes</span>
+                <span class="figure__value">@(_mesh.Nodes.Count - 1)</span>
+            </div>
+            <div class="figure figure--ok">
+                <span class="figure__label">Reachable</span>
+                <span class="figure__value">@(_mesh.ReachableCount - 1)</span>
+            </div>
+            <div class="figure @(_mesh.UnreachableIds.Count > 0 ? "figure--crit" : "")">
+                <span class="figure__label">Cut off</span>
+                <span class="figure__value">@_mesh.UnreachableIds.Count</span>
+            </div>
+            <div class="figure">
+                <span class="figure__label">
+                    Mesh power
+                    <span class="visually-hidden">total cost of the links the routing tree keeps up</span>
+                </span>
+                <span class="figure__value">@_mesh.SpanningTreePowerCost.ToString("N0")</span>
+            </div>
+            <div class="figure figure--ok">
+                <span class="figure__label">
+                    Saved against a star
+                    <span class="visually-hidden">compared with every node transmitting straight to the gateway</span>
+                </span>
+                <span class="figure__value">@_mesh.PowerSavedPercent.ToString("N0")<span class="figure__unit">%</span></span>
+            </div>
+        </div>
+
+        <div class="split split--plan">
+            <div class="card">
+                <div class="card__head">
+                    <h3 class="card__title">Site plan</h3>
+                    <span class="card__hint">Metres from the gateway</span>
+
+                    <div class="row spacer">
+                        <label class="visually-hidden" for="node-picker">Trace a node by address</label>
+                        <select id="node-picker" class="select select--inline"
+                                value="@(_selected ?? string.Empty)"
+                                @onchange="OnPickedAsync">
+                            <option value="">Trace a node…</option>
+                            @foreach (MeshNodeDto node in _mesh.Nodes.Where(n => !n.IsGateway))
+                            {
+                                <option value="@node.MacAddress">@node.Label — @node.MacAddress</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                <div class="card__body">
+                    <MeshPlan Nodes="_mesh.Nodes"
+                              Links="_mesh.Links"
+                              SelectedMac="@_selected"
+                              Route="_route"
+                              OnSelect="SelectAsync" />
+                </div>
+            </div>
+
+            <div class="stack stack--tight">
+                <div class="card">
+                    <div class="card__head">
+                        <h3 class="card__title">Route home</h3>
+                        <span class="card__hint">
+                            @(_route is null ? "Nothing selected" : _route.Label)
+                        </span>
+                    </div>
+
+                    <div class="card__body">
+                        @if (_route is null)
+                        {
+                            <div class="empty">
+                                <strong>No node selected</strong>
+                                <span>Pick one on the plan, or choose an address above.</span>
+                            </div>
+                        }
+                        else if (!_route.IsReachable)
+                        {
+                            <div class="message message--error" role="alert">
+                                <div>
+                                    <strong>No path to the gateway.</strong>
+                                    <div>
+                                        Every neighbour that could relay for this node is off the air.
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                        else if (_route.Hops.Count == 0)
+                        {
+                            <div class="empty">
+                                <strong>This is the gateway</strong>
+                                <span>Readings arrive here.</span>
+                            </div>
+                        }
+                        else
+                        {
+                            <ol class="trail" aria-label="Hops from this node to the gateway">
+                                <li class="trail__stop trail__stop--start">
+                                    <span class="trail__name">@_route.Label</span>
+                                </li>
+                                @foreach (MeshHopDto hop in _route.Hops)
+                                {
+                                    <li class="trail__stop">
+                                        <span class="trail__name">@hop.ToLabel</span>
+                                        <span class="trail__leg">@hop.Metres.ToString("N0") m</span>
+                                    </li>
+                                }
+                            </ol>
+
+                            <p class="muted">
+                                @Format.Plural(_route.HopCount, "hop") costing
+                                @_route.TotalPowerCost.ToString("N1") against
+                                @_route.DirectPowerCost.ToString("N1") direct. The tree keeps the
+                                whole mesh cheap, so a node can be routed the long way round.
+                            </p>
+                        }
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card__head">
+                        <h3 class="card__title">Reachability</h3>
+                        <span class="card__hint">Walked from the gateway</span>
+
+                        <div class="row spacer">
+                            @foreach ((string code, string label) in Strategies)
+                            {
+                                <button type="button"
+                                        class="btn btn--sm @(_strategy == code ? "btn--primary" : null)"
+                                        @onclick="() => SelectStrategyAsync(code)">
+                                    @label
+                                </button>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="card__body">
+                        @if (_reach is null)
+                        {
+                            <div class="empty"><span>Walking the mesh</span></div>
+                        }
+                        else
+                        {
+                            <p class="muted">
+                                @Format.Plural(_reach.Visited.Count, "radio") accounted for.
+                                @if (_reach.OfflineIds.Count > 0)
+                                {
+                                    <text>@Format.Plural(_reach.OfflineIds.Count, "node") off the air.</text>
+                                }
+                            </p>
+
+                            @if (_reach.Unreachable.Count == 0)
+                            {
+                                <div class="message message--ok" role="status">
+                                    <span>Every node has a path to the gateway.</span>
+                                </div>
+                            }
+                            else
+                            {
+                                <ul class="cutoff">
+                                    @foreach (string id in _reach.Unreachable)
+                                    {
+                                        <li>
+                                            <span class="mono">@LabelFor(id)</span>
+                                            <span class="muted">
+                                                @(_reach.OfflineIds.Contains(id)
+                                                    ? "off the air"
+                                                    : "no relay left")
+                                            </span>
+                                        </li>
+                                    }
+                                </ul>
+                            }
+
+                            @* Each zone is a subnet of the mesh, so this answers which devices in
+                               a given zone the gateway can still reach. *@
+                            <p class="section-label reach__label">By zone</p>
+                            <ul class="zone-reach">
+                                @foreach (ZoneReach zone in ZoneReaches())
+                                {
+                                    <li class="@(zone.Reached < zone.Total ? "zone-reach--short" : null)">
+                                        <span class="zone-reach__name">@zone.Name</span>
+                                        <span class="lane__track" aria-hidden="true">
+                                            <span class="lane__fill" style="width: @Format.Svg(zone.Reached * 100d / zone.Total)%"></span>
+                                        </span>
+                                        <span class="zone-reach__count">@zone.Reached of @zone.Total</span>
+                                    </li>
+                                }
+                            </ul>
+
+                            <p class="section-label reach__label">Visit order</p>
+                            <p class="muted reach__note">
+                                @(_reach.Strategy == "dfs"
+                                    ? "Follows one branch as far as it goes before backing up, so the number is how deep that branch was."
+                                    : "Finishes every node one hop out before any that are two hops out, so the number is the fewest hops home.")
+                            </p>
+                            <ol class="walk" aria-label="Nodes in the order the walk reached them, with their depth">
+                                @foreach (string id in _reach.Visited.Where(id => !IsGateway(id)))
+                                {
+                                    <li class="walk__step">
+                                        <span>@LabelFor(id)</span>
+                                        <span class="walk__depth">@_reach.Depth.GetValueOrDefault(id)</span>
+                                    </li>
+                                }
+                            </ol>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <DeviceTimeline MacAddress="@_selected" />
+    }
+</div>
+
+@code {
+    private static readonly (string Code, string Label)[] Strategies =
+    [
+        ("bfs", "Breadth first"),
+        ("dfs", "Depth first"),
+    ];
+
+    private MeshViewDto? _mesh;
+    private MeshRouteDto? _route;
+    private MeshReachDto? _reach;
+    private string? _selected;
+    private string _strategy = "bfs";
+    private string? _error;
+
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+
+        // Nodes drop off the air between requests, and the plan is the one place that
+        // shows it, so it keeps itself current while the page is open.
+        _cts = new CancellationTokenSource();
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        _ = RefreshAsync(_cts.Token);
+    }
+
+    private async Task RefreshAsync(CancellationToken token)
+    {
+        try
+        {
+            while (_timer is not null && await _timer.WaitForNextTickAsync(token))
+            {
+                await LoadAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        ApiResult<MeshViewDto> mesh = await Api.GetMeshAsync();
+
+        if (!mesh.IsSuccess)
+        {
+            _error = mesh.ErrorMessage;
+            return;
+        }
+
+        _mesh = mesh.Value;
+        _error = null;
+
+        await LoadReachAsync();
+
+        if (_selected is not null)
+        {
+            await LoadRouteAsync();
+        }
+    }
+
+    private async Task LoadReachAsync()
+    {
+        string strategy = _strategy;
+        ApiResult<MeshReachDto> reach = await Api.GetMeshReachAsync(strategy);
+
+        // Ignored if the walk was switched while this was in flight.
+        if (strategy == _strategy)
+        {
+            _reach = reach.IsSuccess ? reach.Value : null;
+        }
+    }
+
+    private async Task LoadRouteAsync()
+    {
+        string? requested = _selected;
+
+        if (requested is null)
+        {
+            _route = null;
+            return;
+        }
+
+        ApiResult<MeshRouteDto> route = await Api.GetMeshRouteAsync(requested);
+
+        // Another node may have been picked while this was in flight; its route wins.
+        if (string.Equals(requested, _selected, StringComparison.OrdinalIgnoreCase))
+        {
+            _route = route.IsSuccess ? route.Value : null;
+        }
+    }
+
+    private async Task SelectAsync(string macAddress)
+    {
+        // Selecting the same node again clears it, so the plan can be read unmarked.
+        _selected = string.Equals(_selected, macAddress, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : macAddress;
+
+        await LoadRouteAsync();
+    }
+
+    private async Task OnPickedAsync(ChangeEventArgs e)
+    {
+        string picked = e.Value?.ToString() ?? string.Empty;
+        _selected = string.IsNullOrEmpty(picked) ? null : picked;
+        await LoadRouteAsync();
+    }
+
+    private async Task SelectStrategyAsync(string strategy)
+    {
+        _strategy = strategy;
+        await LoadReachAsync();
+    }
+
+    private string LabelFor(string id) =>
+        _mesh?.Nodes.FirstOrDefault(node =>
+            string.Equals(node.MacAddress, id, StringComparison.OrdinalIgnoreCase))?.Label ?? id;
+
+    private static bool IsGateway(string id) =>
+        string.Equals(id, MeshLayout.GatewayId, StringComparison.OrdinalIgnoreCase);
+
+    private sealed record ZoneReach(string Name, int Reached, int Total);
+
+    // Counted from the walk itself rather than the plan, so the zone figures always agree
+    // with the visit order shown under them.
+    private List<ZoneReach> ZoneReaches()
+    {
+        if (_mesh is null || _reach is null)
+        {
+            return [];
+        }
+
+        var reached = new HashSet<string>(_reach.Visited, StringComparer.OrdinalIgnoreCase);
+
+        return
+        [
+            .. _mesh.Nodes
+                .Where(node => !node.IsGateway)
+                .GroupBy(node => node.Zone, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(zone => zone.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(zone => new ZoneReach(
+                    zone.Key,
+                    zone.Count(node => reached.Contains(node.MacAddress)),
+                    zone.Count()))
+        ];
+    }
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _timer?.Dispose();
+    }
+}

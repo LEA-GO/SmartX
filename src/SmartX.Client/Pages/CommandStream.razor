@@ -1,0 +1,458 @@
+@page "/command-stream"
+@attribute [Authorize]
+@implements IDisposable
+@inject SmartXApiClient Api
+@inject CommandStreamState Stream
+@inject FleetState Fleet
+
+<PageTitle>Command stream — Smart-X Gateway</PageTitle>
+
+<div class="page-head">
+    <div class="page-head__text">
+        <p class="section-label">Pillar 02</p>
+        <h1>Real-Time Command Stream and History</h1>
+        <p class="muted lede">
+            Watch packets queue and clear, send an override to a valve or a whole zone, take
+            it back, and see what the gateway suggests doing next.
+        </p>
+    </div>
+
+    <div class="row">
+        <span class="status status--@FeedClass">
+            <span class="status__dot" aria-hidden="true"></span>
+            @FeedLabel
+        </span>
+
+        <button type="button" class="btn btn--sm" disabled="@_busy" @onclick="SimulateAsync">
+            Simulate critical alert
+        </button>
+    </div>
+</div>
+
+@if (_message is not null)
+{
+    <div class="message @_messageClass page-message" role="status">
+        <span>@_message</span>
+        <button type="button" class="btn btn--quiet btn--sm message__close"
+                aria-label="Dismiss this message" @onclick="() => _message = null">
+            Dismiss
+        </button>
+    </div>
+}
+
+<div class="stack">
+
+    <div class="split">
+        <SuggestionPanel Suggestions="@(Snapshot?.Suggestions ?? [])"
+                         Engine="Snapshot?.Engine"
+                         Busy="_busy"
+                         OnApply="ApplySuggestionAsync"
+                         OnInspect="Select" />
+
+        <QueueMetrics Metrics="Snapshot?.Intake" />
+    </div>
+
+    <div class="card">
+        <div class="card__head">
+            <h3 class="card__title">Devices</h3>
+            <span class="card__hint">
+                @if (_results is { } results)
+                {
+                    <text>@results.Devices.Count shown of @results.TotalMatched matched (@results.TotalDevices registered)</text>
+                }
+                else
+                {
+                    <text>Searching</text>
+                }
+            </span>
+        </div>
+
+        <div class="card__body stack stack--tight">
+
+            @* Searches on submit, not on every keystroke, so half-typed words are not recorded. *@
+            <EditForm Model="this" OnValidSubmit="SearchAsync" FormName="device-search">
+                <div class="toolbar">
+                    <label class="visually-hidden" for="device-search">Search devices</label>
+                    <input id="device-search"
+                           class="input"
+                           placeholder="Label, address, zone or category"
+                           @bind="_query"
+                           autocomplete="off" />
+
+                    <label class="visually-hidden" for="category-filter">Category</label>
+                    <select id="category-filter" class="select select--inline" @bind="_categoryFilter" @bind:after="SearchAsync">
+                        <option value="">All categories</option>
+                        @foreach (SensorCategory category in Enum.GetValues<SensorCategory>())
+                        {
+                            <option value="@category">@category.DisplayName()</option>
+                        }
+                    </select>
+
+                    <label class="visually-hidden" for="state-filter">State</label>
+                    <select id="state-filter" class="select select--inline" @bind="_stateFilter" @bind:after="SearchAsync">
+                        <option value="">Any state</option>
+                        <option value="alerting">Alerting</option>
+                        <option value="critical">Critical only</option>
+                        <option value="offline">Offline</option>
+                        <option value="overridden">Held by an operator</option>
+                        <option value="healthy">Healthy</option>
+                    </select>
+
+                    <button type="submit" class="btn btn--primary btn--sm" disabled="@_busy">Search</button>
+                </div>
+            </EditForm>
+
+            <div class="toolbar">
+                <label class="toolbar__label" for="zone-shutdown">Emergency stop</label>
+                <select id="zone-shutdown" class="select select--inline" @bind="_zone">
+                    <option value="">Choose a zone...</option>
+                    @foreach (string zone in Fleet.Zones)
+                    {
+                        <option value="@zone">@zone</option>
+                    }
+                </select>
+
+                <button type="button"
+                        class="btn btn--sm btn--danger"
+                        disabled="@(_busy || string.IsNullOrEmpty(_zone))"
+                        @onclick="ShutDownZoneAsync">
+                    Shut down every valve in this zone
+                </button>
+            </div>
+
+            @if (_results is null)
+            {
+                <div class="empty">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <span>Loading the fleet</span>
+                </div>
+            }
+            else if (_results.Devices.Count == 0)
+            {
+                <div class="empty">
+                    <strong>Nothing matched</strong>
+                    <span>Clear the search or choose a different state.</span>
+                </div>
+            }
+            else
+            {
+                @* Scrolls inside the card so the panels below stay in reach. *@
+                <div class="table-wrap table-wrap--tall">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Node</th>
+                                <th scope="col">State</th>
+                                <th scope="col" class="num">Reading</th>
+                                <th scope="col">Override</th>
+                                <th scope="col"><span class="visually-hidden">Commands</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (DeviceSummaryDto device in _results.Devices)
+                            {
+                                // Live state and reading, so the list agrees with the panels beside it.
+                                NodeView? live = Fleet.Node(device.MacAddress);
+                                NodeHealth health = live?.Health ?? device.Health;
+                                double reading = live?.LastValue ?? device.LastValue;
+
+                                <tr @key="device.MacAddress" class="@(device.MacAddress == _selectedMac ? "table__row--selected" : null)">
+                                    <td>
+                                        <button type="button" class="btn btn--quiet btn--sm" @onclick="() => Select(device.MacAddress)">
+                                            <span class="table__strong">@device.NodeLabel</span>
+                                        </button>
+                                        <div class="feed__meta">
+                                            <span class="mono">@device.MacAddress</span> &middot; @device.Zone
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <span class="status status--@Format.StateClass(health)">
+                                            <span class="status__dot" aria-hidden="true"></span>
+                                            @Format.StateLabel(health)
+                                        </span>
+                                    </td>
+                                    <td class="mono num">
+                                        @Format.Reading(reading, device.Category)@device.Unit
+                                    </td>
+                                    <td class="subtle">
+                                        @if (device.Override.IsActive)
+                                        {
+                                            @device.Override.Description
+                                        }
+                                        else
+                                        {
+                                            <span aria-hidden="true">&mdash;</span>
+                                            <span class="visually-hidden">No override</span>
+                                        }
+                                    </td>
+                                    <td class="table__actions">
+                                        <div class="row">
+                                            @if (device.AcceptsCommands)
+                                            {
+                                                <button type="button" class="btn btn--sm" disabled="@_busy"
+                                                        @onclick="() => IssueAsync(CommandKind.OpenValve, device)">
+                                                    Open
+                                                </button>
+                                                <button type="button" class="btn btn--sm" disabled="@_busy"
+                                                        @onclick="() => IssueAsync(CommandKind.CloseValve, device)">
+                                                    Shut
+                                                </button>
+                                                @if (device.Override.ValveOpen is not null)
+                                                {
+                                                    <button type="button" class="btn btn--sm" disabled="@_busy"
+                                                            @onclick="() => IssueAsync(CommandKind.ReleaseValve, device)">
+                                                        Release
+                                                    </button>
+                                                }
+                                            }
+
+                                            <button type="button" class="btn btn--quiet btn--sm" disabled="@_busy"
+                                                    @onclick="() => IssueAsync(MuteOrUnmute(device), device)">
+                                                @(device.Override.AlertsMuted ? "Unmute" : "Mute")
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="split split--top">
+        <CommandLog Entries="@(Snapshot?.RecentCommands ?? [])"
+                    Stack="Snapshot?.Stack"
+                    ServerTime="@(Snapshot?.ServerTimeUtc ?? DateTimeOffset.UtcNow)"
+                    Busy="_busy"
+                    OnUndo="UndoAsync"
+                    OnRedo="RedoAsync" />
+
+        <FaultPanel Faults="@(Snapshot?.Faults ?? [])"
+                    SuppressedDuplicates="@(Snapshot?.SuppressedDuplicateAlerts ?? 0)"
+                    ServerTime="@(Snapshot?.ServerTimeUtc ?? DateTimeOffset.UtcNow)"
+                    OnInspect="Select" />
+    </div>
+
+    <DeviceTimeline MacAddress="@_selectedMac" Revision="_revision" />
+
+</div>
+
+@code {
+    private string _query = string.Empty;
+
+    // Held as text rather than a nullable category, because "all categories" is an empty option
+    // in the markup and binding that straight onto an enum is a conversion waiting to fail.
+    private string _categoryFilter = string.Empty;
+
+    private string _stateFilter = string.Empty;
+    private string _zone = string.Empty;
+    private DeviceSearchResponse? _results;
+    private string? _selectedMac;
+    private bool _busy;
+    private string? _message;
+    private string _messageClass = "message--ok";
+
+    // Bumped after a command so the timeline reloads and shows the effect.
+    private int _revision;
+
+    private int _searches;
+    private bool _searchFailed;
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+
+    private CommandStreamSnapshot? Snapshot => Stream.Snapshot;
+
+    private string FeedClass => Fleet.ConnectionState switch
+    {
+        ConnectionState.Live => "ok",
+        ConnectionState.Connecting => "warn",
+        _ => "off",
+    };
+
+    private string FeedLabel => Fleet.ConnectionState switch
+    {
+        ConnectionState.Live => "Live",
+        ConnectionState.Connecting => "Reconnecting",
+        _ => "Not receiving updates",
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Both are held for the life of the application, so coming back to this page shows
+        // what is there now instead of an empty panel and a spinner.
+        Stream.Changed += OnStateChanged;
+        Fleet.Changed += OnStateChanged;
+
+        await Fleet.EnsureLoadedAsync();
+        await Stream.EnsureLoadedAsync();
+        await SearchAsync();
+
+        // The device list is a search result, so it is re-run every two seconds to stay current.
+        _cts = new CancellationTokenSource();
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        _ = RefreshDevicesAsync(_cts.Token);
+    }
+
+    private async Task RefreshDevicesAsync(CancellationToken token)
+    {
+        try
+        {
+            while (_timer is not null && await _timer.WaitForNextTickAsync(token))
+            {
+                // A command refreshes the list itself when it finishes.
+                if (!_busy)
+                {
+                    await SearchAsync();
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void OnStateChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void Select(string macAddress) => _selectedMac = macAddress;
+
+    private static CommandKind MuteOrUnmute(DeviceSummaryDto device) =>
+        device.Override.AlertsMuted ? CommandKind.UnmuteAlerts : CommandKind.MuteAlerts;
+
+    private async Task SearchAsync()
+    {
+        SensorCategory? category = Enum.TryParse(_categoryFilter, out SensorCategory parsed) ? parsed : null;
+
+        // Numbered so a late answer to an older search is ignored.
+        int search = ++_searches;
+
+        ApiResult<DeviceSearchResponse> result =
+            await Api.SearchDevicesAsync(_query, category, _stateFilter);
+
+        if (search != _searches)
+        {
+            return;
+        }
+
+        if (result is { IsSuccess: true, Value: { } found })
+        {
+            _results = found;
+
+            // Clears the error a failed search left, once the gateway answers again.
+            if (_searchFailed)
+            {
+                _searchFailed = false;
+                _message = null;
+            }
+        }
+        else
+        {
+            _searchFailed = true;
+            _messageClass = "message--error";
+            _message = result.ErrorMessage;
+        }
+    }
+
+    private Task IssueAsync(CommandKind kind, DeviceSummaryDto device) =>
+        RunAsync(() => Api.IssueCommandAsync(new IssueCommandRequest(device.MacAddress, null, kind, null)));
+
+    private Task ShutDownZoneAsync() =>
+        RunAsync(() => Api.IssueCommandAsync(
+            new IssueCommandRequest(null, _zone, CommandKind.ShutDownZone, "emergency stop")));
+
+    private Task UndoAsync() => RunAsync(() => Api.UndoCommandAsync());
+
+    private Task RedoAsync() => RunAsync(() => Api.RedoCommandAsync());
+
+    private Task ApplySuggestionAsync(SuggestionDto suggestion)
+    {
+        // A suggestion without a command is a pointer at a device worth looking at, so the
+        // most useful thing to do with it is select that device.
+        if (suggestion.Kind is not { } kind || suggestion.MacAddress is not { } mac)
+        {
+            if (suggestion.MacAddress is { Length: > 0 } target)
+            {
+                Select(target);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        return RunAsync(() => Api.ApplySuggestionAsync(
+            new IssueCommandRequest(mac, null, kind, "applied from a suggestion")));
+    }
+
+    // Runs a command and refreshes what it could have changed. The stream is also pushed twice
+    // a second, but an operator who has just pressed a button should not have to wait for the
+    // next push to see it.
+    private async Task RunAsync(Func<Task<ApiResult<CommandResultDto>>> command)
+    {
+        _busy = true;
+
+        try
+        {
+            ApiResult<CommandResultDto> result = await command();
+
+            if (result is { IsSuccess: true, Value: { } outcome })
+            {
+                _messageClass = "message--ok";
+                _message = outcome.Summary;
+            }
+            else
+            {
+                _messageClass = "message--error";
+                _message = result.ErrorMessage;
+            }
+
+            _revision++;
+
+            await Stream.RefreshAsync();
+            await SearchAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SimulateAsync()
+    {
+        _busy = true;
+
+        try
+        {
+            ApiResult<SimulatedAlertResult> result = await Api.SimulateCriticalAsync(_selectedMac);
+
+            if (result is { IsSuccess: true, Value: { } alert })
+            {
+                _messageClass = "message--ok";
+                _message = $"{alert.NodeLabel} reported {alert.Value:N1}. {alert.Explanation}";
+                Select(alert.MacAddress);
+            }
+            else
+            {
+                _messageClass = "message--error";
+                _message = result.ErrorMessage;
+            }
+
+            _revision++;
+            await Stream.RefreshAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        // The state and connection outlive the page; only its own subscriptions and timer stop.
+        Stream.Changed -= OnStateChanged;
+        Fleet.Changed -= OnStateChanged;
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _timer?.Dispose();
+    }
+}
